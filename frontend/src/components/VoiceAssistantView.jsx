@@ -75,7 +75,17 @@ const mapVoiceSettings = (cfg) => ({
   voice: cfg?.voice || cfg?.voiceId || 'simran_en_customer',
   language: cfg?.language || 'Auto-detect',
   reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
-  custom_instructions: cfg?.custom_instructions || cfg?.customInstructions || ''
+  custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? '',
+  max_words: Number(cfg?.max_words ?? cfg?.maxWords) || 35,
+  require_verification: cfg?.require_verification ?? cfg?.requireVerification ?? true,
+  confirm_cancel: cfg?.confirm_cancel ?? cfg?.confirmCancel ?? true,
+  read_order_ids_slowly: cfg?.read_order_ids_slowly ?? cfg?.readOrderIdsSlowly ?? true,
+  auto_escalate_frustrated: cfg?.auto_escalate_frustrated ?? cfg?.autoEscalateFrustrated ?? true,
+  escalation_threshold: Number(cfg?.escalation_threshold ?? cfg?.escalationThreshold) || 72,
+  greeting_script: cfg?.greeting_script ?? cfg?.greetingScript ?? '',
+  verification_script: cfg?.verification_script ?? cfg?.verificationScript ?? '',
+  cancel_script: cfg?.cancel_script ?? cfg?.cancelScript ?? '',
+  closing_script: cfg?.closing_script ?? cfg?.closingScript ?? ''
 });
 
 const inferIntent = (tools, textAll) => {
@@ -920,9 +930,10 @@ export default function VoiceAssistantView({
     callActiveRef.current = true;
     setStatus('Speaking');
 
+    const customGreeting = String(aiConfigRef.current?.greetingScript ?? aiConfigRef.current?.greeting_script ?? '').trim();
     const greeting = initialTopic
       ? `Hello! Welcome to Aura Skincare. I'm Aria. I see you're asking about ${initialTopic.toLowerCase()} — please share your order ID and last four digits of your phone number.`
-      : 'Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?';
+      : customGreeting || 'Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?';
 
     const initialLine = [{ time: '00:00', speaker: 'ARIA', text: greeting }];
     transcriptRef.current = initialLine;
