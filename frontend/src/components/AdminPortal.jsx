@@ -772,12 +772,6 @@ export default function AdminPortal({
   const updateOrderStatus = (orderId, nextStatus) =>
     persistOrderUpdate(orderId, { status: nextStatus, cancel_eligible: nextStatus === 'Processing' }, `${orderId} updated to ${nextStatus}`);
 
-  const toggleOrderCancelEligible = (orderId) => {
-    const current = orders.find((o) => o.order_id === orderId);
-    if (!current) return;
-    persistOrderUpdate(orderId, { cancel_eligible: !current.cancel_eligible }, `Updated cancel eligibility for ${orderId}`);
-  };
-
   const sentimentStats = useMemo(() => {
     const total = Math.max(1, calls.length);
     const pos = calls.filter((c) => c.sentiment === 'Positive').length;
@@ -964,18 +958,6 @@ export default function AdminPortal({
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const arr = ['clear', 'balanced', 'frosted'];
-                  const next = arr[(arr.indexOf(glassPreset) + 1) % arr.length];
-                  setGlassPreset(next);
-                  onNotify?.(`Glass opacity: ${next}`);
-                }}
-                className="px-3 py-1.5 rounded-xl aria-glass hover:bg-white/[0.08] text-[11.5px] font-medium text-[#D1D5DB] capitalize cursor-pointer"
-              >
-                Glass: {glassPreset}
-              </button>
               <div className="relative">
                 <button type="button" onClick={() => setNotifOpen((v) => !v)} className="w-9 h-9 rounded-xl aria-glass hover:bg-white/[0.08] flex items-center justify-center text-[#D1D5DB] relative cursor-pointer" aria-label="Notifications">
                   <Bell className="w-4 h-4" />
@@ -1660,9 +1642,7 @@ export default function AdminPortal({
                   <h2 className="text-[15px] font-semibold text-white mb-2">Voice Engine &amp; Privacy Toggles</h2>
                   {[
                     ['maskPhones', 'Mask Customer Phone Numbers', true, null],
-                    ['speechFallback', 'Browser Web Speech Fallback', false, 'Not active'],
-                    ['recordingStorage', 'Call Recording Storage', true, 'Active (WebM upload)'],
-                    ['autoSummaries', 'Auto-Generate AI Summaries', false, 'Not active']
+                    ['recordingStorage', 'Call Recording Storage', true, 'Active (WebM upload)']
                   ].map(([key, label, active, badge]) => (
                     <label key={key} className={`flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[13px] text-[#D1D5DB] ${active ? 'cursor-pointer' : 'opacity-55 cursor-not-allowed'}`}>
                       <span className="flex items-center gap-2">
