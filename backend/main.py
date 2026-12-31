@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 load_dotenv()
@@ -255,6 +258,82 @@ def api_demo_reset() -> dict[str, Any]:
 @app.get("/api/calls")
 def api_get_calls() -> list[dict[str, Any]]:
     return store.list_calls()
+
+
+RECORDINGS_DIR = Path(__file__).resolve().parent / "recordings"
+MAX_RECORDING_BYTES = 10 * 1024 * 1024
+_SAFE_CALL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _safe_call_id(call_id: str) -> str:
+    cid = (call_id or "").strip()
+    if not _SAFE_CALL_ID_RE.match(cid):
+        raise HTTPException(status_code=400, detail="Invalid call_id")
+    return cid
+
+
+def _set_local_audio_url(call_id: str, audio_url: str) -> None:
+    try:
+        with store._LOCK:
+            data = store._read_local()
+            for c in data.get("calls", []):
+                if str(c.get("call_id") or c.get("id") or "") == call_id:
+                    c["audio_url"] = audio_url
+            store._write_local(data)
+    except Exception:
+        pass
+
+
+@app.post("/api/calls/{call_id}/audio")
+async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+    cid = _safe_call_id(call_id)
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio file")
+    if len(audio_bytes) > MAX_RECORDING_BYTES:
+        raise HTTPException(status_code=413, detail="Recording exceeds 10 MB limit")
+
+    sb = store._get_supabase()
+    if sb:
+        try:
+            path_key = f"{cid}.webm"
+            sb.storage.from_("call-recordings").upload(
+                path_key,
+                audio_bytes,
+                {"content-type": "audio/webm", "upsert": "true"},
+            )
+            pub = sb.storage.from_("call-recordings").get_public_url(path_key)
+            audio_url = pub if isinstance(pub, str) else (pub.get("publicUrl") or pub.get("public_url") or "")
+            if audio_url:
+                try:
+                    sb.table("calls").update({"audio_url": audio_url}).eq("call_id", cid).execute()
+                except Exception:
+                    try:
+                        sb.table("calls").update({"audio_url": audio_url}).eq("id", cid.lower()).execute()
+                    except Exception:
+                        pass
+                _set_local_audio_url(cid, audio_url)
+                return {"audio_url": audio_url}
+        except Exception:
+            pass
+
+    RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+    target = (RECORDINGS_DIR / f"{cid}.webm").resolve()
+    if target.parent != RECORDINGS_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid recording path")
+    target.write_bytes(audio_bytes)
+    audio_url = f"/api/calls/{cid}/audio"
+    _set_local_audio_url(cid, audio_url)
+    return {"audio_url": audio_url}
+
+
+@app.get("/api/calls/{call_id}/audio")
+def get_call_audio(call_id: str) -> FileResponse:
+    cid = _safe_call_id(call_id)
+    target = (RECORDINGS_DIR / f"{cid}.webm").resolve()
+    if target.parent != RECORDINGS_DIR.resolve() or not target.exists():
+        raise HTTPException(status_code=404, detail="Recording not found")
+    return FileResponse(target, media_type="audio/webm", filename=f"{cid}.webm")
 
 
 @app.post("/api/calls")

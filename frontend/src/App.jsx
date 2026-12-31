@@ -24,6 +24,18 @@ import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow } from './
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const SESSION_ONLY_KEY = 'aria_session_only_user';
+const ADMIN_EMAILS = String(import.meta.env.VITE_ADMIN_EMAILS || '')
+  .split(',')
+  .map((e) => e.trim().toLowerCase())
+  .filter(Boolean);
+
+const isAdminUser = (u) => {
+  if (!u) return false;
+  if (import.meta.env.DEV && u.isDevDemo) return true;
+  if (u.app_metadata?.role === 'admin') return true;
+  const em = String(u.email || '').trim().toLowerCase();
+  return Boolean(em && ADMIN_EMAILS.includes(em));
+};
 
 const NAV_ITEMS = [
   { id: 'Dashboard', label: 'Dashboard', icon: LayoutGrid, path: '/user/dashboard' },
@@ -177,7 +189,8 @@ export default function App() {
           name: profile.full_name || authUser.email?.split('@')[0] || 'User',
           email: profile.email || authUser.email,
           goal: profile.skin_goal || 'Radiance',
-          role: profile.role || 'user'
+          role: profile.role || 'user',
+          app_metadata: authUser.app_metadata || {}
         });
       }
       if (dbCalls?.length) setCalls(dbCalls.map(rowToCall));
@@ -343,7 +356,7 @@ export default function App() {
     </div>
   );
 
-  // /admin/* — gated by Supabase Auth (/admin/login)
+  // /admin/* — gated by Supabase Auth + strict admin role check (never user_metadata)
   if (route === 'admin') {
     if (!user) {
       return (
@@ -359,6 +372,37 @@ export default function App() {
         </>
       );
     }
+    if (!isAdminUser(user)) {
+      return (
+        <>
+          <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] flex items-center justify-center p-6">
+            <div className="max-w-md w-full bg-[#1A1C24] border border-white/[0.1] rounded-2xl p-6 text-center space-y-4 shadow-2xl">
+              <h2 className="text-[20px] font-semibold text-white">Admin access required</h2>
+              <p className="text-[13px] text-[#9CA3AF]">
+                Signed in as <strong className="text-[#D1D5DB]">{user.email}</strong>. This account does not have admin access.
+              </p>
+              <div className="flex items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => navigate('/user/dashboard')}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[13px] font-semibold cursor-pointer"
+                >
+                  Go to User Dashboard
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="px-4 py-2 rounded-xl bg-[#101217] border border-white/[0.1] text-[#D1D5DB] text-[13px] cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </div>
+          {toastBanner}
+        </>
+      );
+    }
     return (
       <>
         <AdminPortal
@@ -369,6 +413,7 @@ export default function App() {
           aiConfig={aiConfig}
           onConfigChange={handleConfigChange}
           onBackToSite={() => navigate('/')}
+          onLogout={handleLogout}
           onResetAllData={async () => {
             try {
               const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });

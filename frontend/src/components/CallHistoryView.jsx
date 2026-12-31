@@ -183,6 +183,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
 
   const selectedKey = getCid(selectedCall);
   const storedAudioSrc = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const hasRealRecording = Boolean(storedAudioSrc);
   const audioSrc = storedAudioSrc || generatedUrl || null;
   const playableText = useMemo(() => {
     if (!selectedCall) return '';
@@ -531,11 +532,20 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                 </button>
 
                 <div className="flex-1 min-w-0">
-                  {/* Clickable Waveform Bars */}
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[12px] font-medium text-[#E5E7EB]">
+                      {hasRealRecording ? 'Play Call Recording' : 'Play Summary (AI Audio)'}
+                    </span>
+                    {!hasRealRecording && (
+                      <span className="text-[10.5px] text-[#9CA3AF]">No full recording stored</span>
+                    )}
+                  </div>
+
+                  {/* Waveform Bars (scrubbable only for real call recording) */}
                   <div
-                    onClick={handleScrub}
-                    className={`h-11 flex items-center gap-[3px] select-none ${audioSrc ? 'cursor-pointer' : 'cursor-not-allowed'}`}
-                    title={audioSrc ? 'Click to seek' : 'Audio unavailable'}
+                    onClick={hasRealRecording ? handleScrub : undefined}
+                    className={`h-10 flex items-center gap-[3px] select-none ${hasRealRecording ? 'cursor-pointer' : 'cursor-default'}`}
+                    title={hasRealRecording ? 'Click to seek' : 'Summary AI audio'}
                   >
                     {WAVE_BARS.map((h, i) => {
                       const pct = i / (WAVE_BARS.length - 1);
@@ -557,26 +567,30 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                     })}
                   </div>
 
-                  {/* Scrubber Bar */}
-                  <div
-                    onClick={handleScrub}
-                    className={`mt-1.5 h-1 rounded-full bg-white/[0.12] relative ${audioSrc ? 'cursor-pointer' : 'cursor-not-allowed'}`}
-                  >
+                  {/* Scrubber Bar (hidden for summary-only audio to avoid misleading full-call duration) */}
+                  {hasRealRecording && (
                     <div
-                      style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
-                      className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
+                      onClick={handleScrub}
+                      className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
                     >
-                      <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
+                      <div
+                        style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
+                      >
+                        <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
                     <span>
-                      {audioSrc
-                        ? `${formatTime(currentSec)} / ${formatTime(totalSec)}`
-                        : loadingAudio
-                        ? 'Generating audio...'
-                        : audioError || (canPlay ? 'Click play for summary audio' : 'Audio unavailable')}
+                      {loadingAudio
+                        ? 'Generating summary audio...'
+                        : hasRealRecording
+                        ? (audioSrc ? `${formatTime(currentSec)} / ${formatTime(totalSec)}` : 'Ready to play')
+                        : audioSrc
+                        ? `Summary: ${formatTime(currentSec)} / ${formatTime(totalSec)}`
+                        : audioError || (canPlay ? 'Click play for summary (AI audio)' : 'Audio unavailable')}
                     </span>
                     <div className="flex items-center gap-2.5">
                       <button
@@ -609,7 +623,19 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
               {/* Timestamped Transcript */}
               <div className="space-y-2.5 flex-1">
                 {transcriptLines.map((line, i) => {
-                  const isAI = (line.speaker || '').toUpperCase() === 'AI' || (line.speaker || '').toUpperCase() === 'ARIA';
+                  const spk = (line.speaker || '').toUpperCase();
+                  const isAI = spk === 'AI' || spk === 'ARIA';
+                  const isTool = spk === 'TOOL';
+                  const latencyMs = line.latency_ms ?? line.latency?.total_ms ?? null;
+                  if (isTool) {
+                    return (
+                      <div key={i} className="flex items-start gap-2.5 text-[11.5px] font-mono bg-amber-500/10 border border-amber-400/25 rounded-lg px-2.5 py-1.5 text-amber-200">
+                        <span className="text-[10.5px] text-amber-300/70 tabular-nums shrink-0">{line.time}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 text-[10px] font-semibold shrink-0">TOOL</span>
+                        <span className="break-all flex-1">{line.text}</span>
+                      </div>
+                    );
+                  }
                   return (
                     <div
                       key={i}
@@ -627,7 +653,12 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                       >
                         {isAI ? 'ARIA' : String(selectedCall.name || selectedCall.customer_name || 'Guest').split(' ')[0]}
                       </span>
-                      <p className="text-[#E5E7EB] flex-1">{line.text}</p>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[#E5E7EB]">{line.text}</p>
+                        {latencyMs != null && (
+                          <span className="text-[10px] text-[#5EEAD4] tabular-nums">{latencyMs}ms</span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}

@@ -13,25 +13,23 @@ export const VOICES = [
 ];
 
 export const LANGUAGES = [
+  { code: 'Auto-detect', label: 'Auto-detect', sub: 'Auto EN / HI / Hinglish' },
   { code: 'en-IN', label: 'English (IN)', sub: 'Indian English' },
-  { code: 'en-US', label: 'English (US)', sub: 'American English' },
-  { code: 'en-GB', label: 'English (UK)', sub: 'British English' },
-  { code: 'hi-IN', label: 'Hindi (हिन्दी)', sub: 'Devanagari / Voice' },
-  { code: 'hinglish', label: 'Hinglish', sub: 'Mix EN + HI' },
-  { code: 'es-ES', label: 'Spanish', sub: 'Español' },
-  { code: 'fr-FR', label: 'French', sub: 'Français' }
+  { code: 'hi-IN', label: 'Hindi', sub: 'हिन्दी · Devanagari / Voice' },
+  { code: 'hinglish', label: 'Hinglish', sub: 'Mix EN + HI' }
 ];
 
 export const DEFAULT_AI_CONFIG = {
-  version: 'v2.4',
-  voiceId: 'elena-warm',
+  version: 'v1.0',
+  voiceId: 'aria-neutral',
   speed: 1.0,
-  pitch: 1.04,
-  tone: 'Luxury Concierge',
-  language: 'en-IN',
+  pitch: 1.0,
+  tone: 'Friendly',
+  language: 'Auto-detect',
   autoDetectLang: true,
-  replyLength: 'Balanced',
-  maxWords: 60,
+  replyLength: 'Short',
+  maxWords: 35,
+  customInstructions: '',
   requireVerification: true,
   confirmCancel: true,
   readOrderIdsSlowly: true,
@@ -39,7 +37,7 @@ export const DEFAULT_AI_CONFIG = {
   escalationThreshold: 72,
   greetingScript: "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
   verificationScript: 'Please share your order ID and last four digits of your registered phone number.',
-  cancelScript: "I've confirmed your order is eligible for free cancellation. Shall I go ahead and process an instant refund?",
+  cancelScript: "I've verified order {order_id} is still Processing. Please say yes to confirm cancelling {order_id}.",
   closingScript: 'Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.'
 };
 

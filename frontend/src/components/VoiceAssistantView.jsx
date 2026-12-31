@@ -267,6 +267,10 @@ export default function VoiceAssistantView({
   const silenceDeadlineRef = useRef(0);
 
   const playbackRef = useRef(null);
+  const ttsSourceRef = useRef(null);
+  const mixDestRef = useRef(null);
+  const mixRecorderRef = useRef(null);
+  const mixChunksRef = useRef([]);
   const abortRef = useRef(null);
   const transcriptEndRef = useRef(null);
   const discardRecordingRef = useRef(false);
@@ -315,6 +319,14 @@ export default function VoiceAssistantView({
   }, [callActive, isOnHold]);
 
   const stopPlayback = useCallback(() => {
+    if (ttsSourceRef.current) {
+      try {
+        ttsSourceRef.current.onended = null;
+        ttsSourceRef.current.stop();
+        ttsSourceRef.current.disconnect();
+      } catch {}
+      ttsSourceRef.current = null;
+    }
     if (playbackRef.current) {
       try {
         playbackRef.current.pause();
@@ -324,6 +336,25 @@ export default function VoiceAssistantView({
       playbackRef.current = null;
     }
   }, []);
+
+  const stopAndBuildRecording = useCallback(() => new Promise((resolve) => {
+    const rec = mixRecorderRef.current;
+    mixRecorderRef.current = null;
+    if (!rec || rec.state === 'inactive') {
+      const blob = mixChunksRef.current.length ? new Blob(mixChunksRef.current, { type: 'audio/webm' }) : null;
+      mixChunksRef.current = [];
+      resolve(blob && blob.size > 0 ? blob : null);
+      return;
+    }
+    const prevStop = rec.onstop;
+    rec.onstop = (ev) => {
+      if (typeof prevStop === 'function') prevStop(ev);
+      const blob = mixChunksRef.current.length ? new Blob(mixChunksRef.current, { type: 'audio/webm' }) : null;
+      mixChunksRef.current = [];
+      resolve(blob && blob.size > 0 ? blob : null);
+    };
+    try { rec.stop(); } catch { resolve(null); }
+  }), []);
 
   const stopAudioPipeline = useCallback(() => {
     if (vadTimerRef.current) {
@@ -338,6 +369,11 @@ export default function VoiceAssistantView({
       try { mediaRecorderRef.current.stop(); } catch {}
     }
     mediaRecorderRef.current = null;
+    if (mixRecorderRef.current && mixRecorderRef.current.state !== 'inactive') {
+      try { mixRecorderRef.current.stop(); } catch {}
+    }
+    mixRecorderRef.current = null;
+    mixDestRef.current = null;
     isRecordingSpeechRef.current = false;
     stopPlayback();
     if (streamRef.current) {
@@ -366,7 +402,7 @@ export default function VoiceAssistantView({
     else setWaveformMode('aria');
   }, []);
 
-  const playBase64Audio = useCallback((base64, onDone) => {
+  const playBase64Audio = useCallback(async (base64, onDone) => {
     stopPlayback();
     if (!ttsEnabledRef.current || !base64) {
       onDone?.();
@@ -376,6 +412,29 @@ export default function VoiceAssistantView({
       const byteChars = atob(base64);
       const bytes = new Uint8Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+
+      // Route Aria TTS through AudioContext so it plays to speakers AND feeds the mixed call recording
+      const ctx = audioCtxRef.current;
+      const mixDest = mixDestRef.current;
+      if (ctx && ctx.state !== 'closed') {
+        if (ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch {}
+        }
+        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+        const source = ctx.createBufferSource();
+        source.buffer = decoded;
+        source.connect(ctx.destination);
+        if (mixDest) source.connect(mixDest);
+        ttsSourceRef.current = source;
+        setStatus('Speaking');
+        source.onended = () => {
+          if (ttsSourceRef.current === source) ttsSourceRef.current = null;
+          onDone?.();
+        };
+        source.start(0);
+        return;
+      }
+
       const blob = new Blob([bytes], { type: 'audio/wav' });
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
@@ -432,16 +491,35 @@ export default function VoiceAssistantView({
   }, [playBase64Audio]);
 
   const finalizeCall = useCallback(async ({ disposition, handoff = null, transcriptOverride = null }) => {
+    const code = callIdRef.current || `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
+    const recordedBlob = await stopAndBuildRecording();
     stopAudioPipeline();
     setCallPhase(handoff ? 'transferred' : 'saved');
     setStatus('Idle');
+
+    let audioUrl = null;
+    if (recordedBlob && recordedBlob.size > 0) {
+      try {
+        const fd = new FormData();
+        fd.append('file', recordedBlob, `${code}.webm`);
+        const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
+          method: 'POST',
+          body: fd
+        });
+        if (upRes.ok) {
+          const upData = await upRes.json();
+          if (upData.audio_url) {
+            audioUrl = upData.audio_url.startsWith('http') ? upData.audio_url : `${API_BASE}${upData.audio_url}`;
+          }
+        }
+      } catch {}
+    }
 
     const finalTranscript = transcriptOverride ?? transcriptRef.current;
     const finalTools = toolTraceRef.current;
     const finalOrder = verifiedOrderRef.current;
     const cfg = mapVoiceSettings(aiConfigRef.current);
     const allText = finalTranscript.map((m) => m.text).join(' ');
-    const code = callIdRef.current || `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
     const now = new Date();
     const timestamp = `${now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
 
@@ -477,6 +555,7 @@ export default function VoiceAssistantView({
       customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
       voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
       call_summary: summary,
+      audio_url: audioUrl,
       // Existing UI compatibility fields
       id: code.toLowerCase(),
       callCode: code,
@@ -515,7 +594,7 @@ export default function VoiceAssistantView({
     }
     onSaveCall(record);
     onClearInitialContext?.();
-  }, [onSaveCall, onClearInitialContext, setStatus, stopAudioPipeline]);
+  }, [onSaveCall, onClearInitialContext, setStatus, stopAndBuildRecording, stopAudioPipeline]);
 
   const sendTurn = useCallback(async ({ audioBlob = null, textOverride = null }) => {
     if (!callActiveRef.current) return;
@@ -715,6 +794,26 @@ export default function VoiceAssistantView({
       analyser.fftSize = 512;
       src.connect(analyser);
       analyserRef.current = analyser;
+
+      // Mixed call recorder: mic -> dest ONLY (never ctx.destination, avoids echo); TTS connects to both
+      try {
+        const mixDest = ctx.createMediaStreamDestination();
+        src.connect(mixDest);
+        mixDestRef.current = mixDest;
+        mixChunksRef.current = [];
+        const recMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+        const mixRec = new MediaRecorder(mixDest.stream, recMime ? { mimeType: recMime } : undefined);
+        mixRec.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) mixChunksRef.current.push(e.data);
+        };
+        mixRec.start(1000);
+        mixRecorderRef.current = mixRec;
+      } catch {}
+
       const samples = new Uint8Array(analyser.fftSize);
       setMicStatus('Mic Ready');
 

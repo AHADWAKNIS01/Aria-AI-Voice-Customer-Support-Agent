@@ -81,6 +81,133 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-9242",
+      "customer_intent": "HUMAN_HANDOFF",
+      "order_id": "N/A",
+      "customer_verified": false,
+      "resolution_status": "HANDED_OFF",
+      "tools_used": [
+        "transfer_to_human"
+      ],
+      "handed_off_to_human": true,
+      "language": "en-IN",
+      "customer_sentiment": "NEGATIVE",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "User wants to speak with a human support agent immediately.",
+      "id": "call-9242",
+      "callCode": "CALL-9242",
+      "name": "Guest Caller",
+      "status": "Escalated",
+      "type": "completed",
+      "durationSec": 59,
+      "timestamp": "Dec 31, 05:13 PM",
+      "isTicking": false,
+      "avatarType": "initials",
+      "aiStatus": "Flagged",
+      "sentiment": "Review",
+      "aiQualityScore": 80,
+      "summary": "User wants to speak with a human support agent immediately.",
+      "toolsUsed": [
+        {
+          "name": "transfer_to_human",
+          "input": {
+            "reason": "User requested human support",
+            "summary": "User wants to speak with a human support agent immediately."
+          },
+          "output": {
+            "transferred": true,
+            "status_code": 200,
+            "handoff_card": {
+              "customer": "Guest Caller",
+              "order_id": "N/A",
+              "reason": "User requested human support",
+              "summary": "User wants to speak with a human support agent immediately."
+            }
+          },
+          "status": 200,
+          "timestamp": "00:54"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "CALL-9242-1",
+          "text": "Follow up: User requested human support",
+          "done": false
+        }
+      ],
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. I see you're asking about product info — please share your order ID and last four digits of your phone number.",
+          "latency": null
+        },
+        {
+          "time": "00:08",
+          "speaker": "Customer",
+          "text": "Hi, can you tell me about your Vitamin C Serum and Night Repair Cream?",
+          "latency": null
+        },
+        {
+          "time": "00:08",
+          "speaker": "AI",
+          "text": "Sure! Our Vitamin C Serum brightens and evens skin tone with a potent antioxidant blend, while the Night Repair Cream works overnight to hydrate, firm, and restore your skin’s natural glow. Let me know if you’d like details on ingredients or how to order.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1029,
+            "tts_ms": 2206,
+            "total_ms": 4467
+          }
+        },
+        {
+          "time": "00:36",
+          "speaker": "Customer",
+          "text": "Out of order.",
+          "latency": null
+        },
+        {
+          "time": "00:36",
+          "speaker": "AI",
+          "text": "I’m sorry for any mix‑up. How can I assist you today—perhaps with an order, product details, or something else?",
+          "latency": {
+            "stt_ms": 675,
+            "llm_ms": 753,
+            "tts_ms": 1401,
+            "total_ms": 3818
+          }
+        },
+        {
+          "time": "00:54",
+          "speaker": "Customer",
+          "text": "Please connect me to a human support agent right now.",
+          "latency": null
+        },
+        {
+          "time": "00:54",
+          "speaker": "Tool",
+          "text": "transfer_to_human({\"reason\":\"User requested human support\",\"summary\":\"User wants to speak with a human support agent immediately.\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:54",
+          "speaker": "AI",
+          "text": "I’m transferring you to a human support agent now. Please hold for a moment.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1751,
+            "tts_ms": 1517,
+            "total_ms": 3531
+          }
+        }
+      ],
+      "notes": "User wants to speak with a human support agent immediately.",
+      "created_at": "2026-12-31T11:43:11.946738+00:00"
+    },
+    {
       "call_id": "CALL-9979",
       "customer_intent": "HUMAN_HANDOFF",
       "order_id": "ORD-101",
@@ -461,8 +588,8 @@
     }
   ],
   "settings": {
-    "speed": 1.0,
-    "tone": "Luxury Concierge",
+    "speed": 1.3,
+    "tone": "Friendly & Casual",
     "voice": "maya-crisp",
     "language": "en-IN",
     "reply_length": "Balanced",

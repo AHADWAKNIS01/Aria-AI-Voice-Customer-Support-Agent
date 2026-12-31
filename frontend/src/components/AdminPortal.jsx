@@ -49,14 +49,26 @@ import {
   CALLS_KEY,
   VOICES,
   LANGUAGES,
-  DEFAULT_AI_CONFIG,
-  STORE_PRODUCTS
+  DEFAULT_AI_CONFIG
 } from '../data/shared.js';
+import { CATALOG_PRODUCTS } from '../data/catalog.js';
 
+const getCid = (c) => c?.call_id ?? c?.id;
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const STORAGE_SESSION = 'aria_admin_session';
 const STORAGE_AUDIT = 'aria_admin_audit';
 const STORAGE_GLASS = 'aria_admin_glass';
 const STORAGE_SYSTEM = 'aria_admin_system';
+
+const mapCfgToBackend = (cfg) => ({
+  speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
+  tone: cfg?.tone || 'Friendly',
+  voice: cfg?.voice || cfg?.voiceId || 'aria-neutral',
+  language: cfg?.language || 'Auto-detect',
+  reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
+  custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? ''
+});
 
 const TONES = [
   { id: 'Luxury Concierge', desc: 'Refined, poised, attentive white-glove hospitality.' },
@@ -67,33 +79,11 @@ const TONES = [
 ];
 
 const REPLY_LENGTHS = [
-  { id: 'Concise', sub: '1–2 sentences · ~30 words max', defaultWords: 30 },
-  { id: 'Balanced', sub: '2–3 sentences · ~60 words max', defaultWords: 60 },
-  { id: 'Detailed', sub: '4–5 sentences · ~110 words max', defaultWords: 110 }
+  { id: 'Short', sub: '1–2 sentences · ~35 words max', defaultWords: 35 },
+  { id: 'Detailed', sub: '3–5 sentences · ~100 words max', defaultWords: 100 }
 ];
 
-const DEFAULT_AUDIT = [
-  { id: 'aud-1', version: 'v2.4', time: 'Today · 09:10 AM', author: 'Aria Manager', summary: 'Updated voice to Elena Warm (1.0x), Luxury Concierge tone, English (IN).' },
-  { id: 'aud-2', version: 'v2.3', time: 'Yesterday · 04:35 PM', author: 'Aria Manager', summary: 'Enabled explicit confirmation before cancel_order tool execution.' },
-  { id: 'aud-3', version: 'v2.2', time: 'Dec 28 · 11:20 AM', author: 'Aria Manager', summary: 'Tuned Reply Length to Balanced (~60 words) for faster call resolution.' }
-];
-
-const TREND_7D = [
-  { label: 'Mon', calls: 148, resolved: 122 },
-  { label: 'Tue', calls: 176, resolved: 149 },
-  { label: 'Wed', calls: 192, resolved: 164 },
-  { label: 'Thu', calls: 168, resolved: 141 },
-  { label: 'Fri', calls: 214, resolved: 184 },
-  { label: 'Sat', calls: 185, resolved: 158 },
-  { label: 'Sun', calls: 165, resolved: 140 }
-];
-
-const TREND_30D = [
-  { label: 'W1', calls: 280, resolved: 232 },
-  { label: 'W2', calls: 315, resolved: 268 },
-  { label: 'W3', calls: 342, resolved: 294 },
-  { label: 'W4', calls: 311, resolved: 264 }
-];
+const DEFAULT_AUDIT = [];
 
 const formatINR = (num) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(num);
@@ -297,64 +287,7 @@ const WaveformCanvas = ({ isSpeaking = false, speed = 1.0 }) => {
   );
 };
 
-const buildSimulatedReply = (prompt, config, sampleOrder) => {
-  const lower = prompt.toLowerCase();
-  const isCancel = lower.includes('cancel') || lower.includes('refund');
-  const isSerum = lower.includes('serum') || lower.includes('dry') || lower.includes('recommend');
-  const isHuman = lower.includes('human') || lower.includes('agent') || lower.includes('person');
-  const ordId = sampleOrder?.order_id || 'ORD-4821';
-  const eta = sampleOrder?.est_delivery || 'Jan 3–5, 2027';
-
-  if (config.language === 'hi-IN') {
-    return isCancel
-      ? `नमस्ते! मैंने आपका ऑर्डर ${ordId} जाँच लिया है। क्या मैं रिफंड प्रक्रिया शुरू कर दूँ?`
-      : `नमस्ते! Aura Skincare में आपका स्वागत है। आपका ऑर्डर ${ordId} की अनुमानित डिलीवरी ${eta} है।`;
-  }
-  if (config.language === 'hinglish') {
-    return isCancel
-      ? `Ji bilkul! Maine aapka order ${ordId} check kiya hai — cancel confirm karein?`
-      : `Hello! Aapka order ${ordId} (${eta}) track ho raha hai.`;
-  }
-  if (config.language === 'es-ES') {
-    return `¡Hola! Tu pedido ${ordId} tiene entrega estimada: ${eta}.`;
-  }
-  if (config.language === 'fr-FR') {
-    return `Bonjour ! Votre commande ${ordId} est prévue pour : ${eta}.`;
-  }
-
-  const tonePrefix = {
-    'Luxury Concierge': 'Certainly, it is my pleasure to assist you. ',
-    'Warm & Empathetic': 'I would be so happy to help you with that right away! ',
-    'Professional & Crisp': 'Understood. ',
-    'Friendly & Casual': 'Hey there! Got you covered — ',
-    'Calm & Reassuring': 'Please take a breath, I have this handled for you. '
-  }[config.tone] || '';
-
-  let base = '';
-  let extra = '';
-  let deep = '';
-  if (isCancel) {
-    base = `Order ${ordId} is eligible for free cancellation with a full refund.`;
-    extra = 'Please confirm if you would like me to proceed with cancel_order right now.';
-    deep = 'Once confirmed, funds settle to your original payment method within 3 to 5 business days.';
-  } else if (isSerum) {
-    base = 'For dry skin, I recommend Lumina Hyaluronic Serum (₹2,499) layered under Velvet Cloud Barrier Cream.';
-    extra = 'Its triple-weight hyaluronic complex locks in 72-hour moisture without heaviness.';
-    deep = 'Press 3 drops onto damp skin morning and evening, then seal with a pearl-sized amount of Velvet Cloud Barrier Cream.';
-  } else if (isHuman) {
-    base = 'I am transferring you to a senior Aura Skincare specialist right away.';
-    extra = 'I have attached your call summary so you will not have to repeat yourself.';
-    deep = 'Estimated wait time is under 45 seconds.';
-  } else {
-    base = `Your order ${ordId} is currently ${sampleOrder?.status || 'Processing'} with ETA ${eta}.`;
-    extra = 'Verification details are matched to your registered phone digits.';
-    deep = 'If you would like to update delivery instructions or cancel before dispatch, just let me know.';
-  }
-
-  if (config.replyLength === 'Concise') return `${tonePrefix}${base}`.trim();
-  if (config.replyLength === 'Detailed') return `${tonePrefix}${base} ${extra} ${deep}`.trim();
-  return `${tonePrefix}${base} ${extra}`.trim();
-};
+const OFFLINE_SIM_MSG = 'Backend offline — start server to test live replies';
 
 export default function AdminPortal({
   orders = [],
@@ -364,6 +297,7 @@ export default function AdminPortal({
   aiConfig,
   onConfigChange,
   onBackToSite,
+  onLogout,
   onResetAllData,
   onNotify,
   initialTab = 'dashboard',
@@ -371,9 +305,9 @@ export default function AdminPortal({
   onTabChange,
   skipInternalAuth = false
 }) {
-  // Auth
+  // Auth (hardcoded fallback removed — gated by App.jsx / Supabase Auth)
   const [session, setSession] = useState(() =>
-    skipInternalAuth ? { email: 'admin@auraskincare.in', name: 'Aria Manager' } : readStorage(STORAGE_SESSION, null)
+    skipInternalAuth ? { email: 'admin', name: 'Admin', role: 'Admin', loggedInAt: new Date().toLocaleString('en-IN') } : null
   );
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -424,16 +358,26 @@ export default function AdminPortal({
   const [trendRange, setTrendRange] = useState('7D');
   const [hoveredBar, setHoveredBar] = useState(null);
   const [simPrompt, setSimPrompt] = useState('Check my order status');
-  const [simReply, setSimReply] = useState(() => buildSimulatedReply('Check my order status', savedConfig, orders[0]));
+  const [simReply, setSimReply] = useState('');
+  const [simError, setSimError] = useState('');
+  const [simLoading, setSimLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const previewAudioRef = useRef(null);
 
   const [callSearch, setCallSearch] = useState('');
   const [callSentimentFilter, setCallSentimentFilter] = useState('All');
-  const [selectedCallId, setSelectedCallId] = useState(selectedCallIdProp || calls[0]?.call_id || calls[0]?.id || null);
+  const [selectedCallId, setSelectedCallId] = useState(selectedCallIdProp || getCid(calls[0]) || null);
 
   useEffect(() => {
     if (selectedCallIdProp) setSelectedCallId(selectedCallIdProp);
   }, [selectedCallIdProp]);
+  const callAudioRef = useRef(null);
+  const callTtsCacheRef = useRef({});
+  const callPendingPlayRef = useRef(false);
+  const [callGeneratedUrl, setCallGeneratedUrl] = useState(null);
+  const [callLoadingAudio, setCallLoadingAudio] = useState(false);
+  const [callAudioError, setCallAudioError] = useState('');
+  const [callAudioDuration, setCallAudioDuration] = useState(0);
   const [isPlayingCall, setIsPlayingCall] = useState(false);
   const [callPlaySec, setCallPlaySec] = useState(0);
   const [callPlaySpeed, setCallPlaySpeed] = useState(1.0);
@@ -441,6 +385,7 @@ export default function AdminPortal({
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
+  const [orderError, setOrderError] = useState('');
 
   useEffect(() => {
     try { localStorage.setItem(STORAGE_GLASS, JSON.stringify(glassPreset)); } catch {}
@@ -450,28 +395,123 @@ export default function AdminPortal({
     try { localStorage.setItem(STORAGE_SYSTEM, JSON.stringify(sysSettings)); } catch {}
   }, [sysSettings]);
 
+  // Load saved live settings from backend on mount
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE}/api/settings`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setDraftConfig((prev) => ({
+          ...prev,
+          speed: Number(data.speed) || prev.speed,
+          tone: data.tone || prev.tone,
+          voiceId: data.voice || prev.voiceId,
+          language: data.language || prev.language,
+          replyLength: data.reply_length || prev.replyLength,
+          customInstructions: data.custom_instructions ?? prev.customInstructions ?? ''
+        }));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
   const selectedCall = useMemo(
-    () => calls.find((c) => c.id === selectedCallId) || calls[0] || null,
+    () => calls.find((c) => getCid(c) === selectedCallId || c.id === selectedCallId) || calls[0] || null,
     [calls, selectedCallId]
+  );
+  const selectedCallKey = getCid(selectedCall);
+  const storedCallAudioUrl = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const hasRealCallRecording = Boolean(storedCallAudioUrl);
+  const activeCallAudioSrc = storedCallAudioUrl || callGeneratedUrl || null;
+  const callSummaryText = useMemo(
+    () => String(selectedCall?.call_summary || selectedCall?.summary || selectedCall?.notes || '').trim().slice(0, 480),
+    [selectedCall]
   );
 
   useEffect(() => {
-    if (!isPlayingCall || !selectedCall) return;
-    const t = setInterval(() => {
-      setCallPlaySec((prev) => {
-        const next = prev + callPlaySpeed;
-        if (next >= (selectedCall.durationSec || 60)) {
-          setIsPlayingCall(false);
-          return 0;
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [isPlayingCall, callPlaySpeed, selectedCall]);
+    setIsPlayingCall(false);
+    setCallPlaySec(0);
+    setCallAudioDuration(0);
+    setCallAudioError('');
+    callPendingPlayRef.current = false;
+    setCallGeneratedUrl(selectedCallKey ? callTtsCacheRef.current[selectedCallKey] || null : null);
+    if (callAudioRef.current) {
+      callAudioRef.current.pause();
+      callAudioRef.current.currentTime = 0;
+    }
+  }, [selectedCallKey]);
+
+  useEffect(() => {
+    if (!callAudioRef.current) return;
+    callAudioRef.current.playbackRate = callPlaySpeed;
+  }, [callPlaySpeed, activeCallAudioSrc]);
+
+  useEffect(() => {
+    if (activeCallAudioSrc && callPendingPlayRef.current && callAudioRef.current) {
+      callPendingPlayRef.current = false;
+      callAudioRef.current.play().then(() => setIsPlayingCall(true)).catch(() => setIsPlayingCall(false));
+    }
+  }, [activeCallAudioSrc]);
 
   useEffect(() => () => {
-    try { window.speechSynthesis?.cancel(); } catch {}
+    Object.values(callTtsCacheRef.current).forEach((u) => {
+      try { URL.revokeObjectURL(u); } catch {}
+    });
+  }, []);
+
+  const handleToggleCallPlay = async () => {
+    if (callLoadingAudio) return;
+    if (activeCallAudioSrc && callAudioRef.current) {
+      if (isPlayingCall) {
+        callAudioRef.current.pause();
+        setIsPlayingCall(false);
+      } else {
+        callAudioRef.current.play().then(() => setIsPlayingCall(true)).catch(() => setIsPlayingCall(false));
+      }
+      return;
+    }
+    if (!selectedCallKey || !callSummaryText) {
+      setCallAudioError('No audio or summary available');
+      return;
+    }
+    setCallLoadingAudio(true);
+    setCallAudioError('');
+    try {
+      const res = await fetch(`${API_BASE}/api/tts/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: callSummaryText,
+          speaker: draftConfig.voiceId || 'simran_en_customer',
+          speed: Number(draftConfig.speed) || 1.0,
+          language: selectedCall?.language || 'Auto-detect'
+        })
+      });
+      if (!res.ok) throw new Error(`TTS ${res.status}`);
+      const data = await res.json();
+      if (!data.audio_base64) throw new Error('No audio returned');
+      const bin = atob(data.audio_base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      callTtsCacheRef.current[selectedCallKey] = url;
+      callPendingPlayRef.current = true;
+      setCallGeneratedUrl(url);
+    } catch {
+      setCallAudioError('Audio unavailable');
+    } finally {
+      setCallLoadingAudio(false);
+    }
+  };
+
+  useEffect(() => () => {
+    if (previewAudioRef.current) {
+      try {
+        previewAudioRef.current.pause();
+        if (previewAudioRef.current.src?.startsWith('blob:')) URL.revokeObjectURL(previewAudioRef.current.src);
+      } catch {}
+    }
   }, []);
 
   const hasUnsavedChanges = useMemo(
@@ -490,94 +530,132 @@ export default function AdminPortal({
 
   const glassOpacityValue = glassPreset === 'clear' ? '0.025' : glassPreset === 'frosted' ? '0.075' : '0.044';
 
-  const speakText = useCallback((text, cfg = draftConfig, voiceOverride = null) => {
-    setIsSpeaking(true);
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(text);
-        const vObj = voiceOverride || VOICES.find((v) => v.id === cfg.voiceId) || VOICES[0];
-        const targetLang = cfg.language === 'hinglish' ? 'en-IN' : cfg.language;
-        utter.lang = targetLang;
-        utter.rate = Math.min(2, Math.max(0.5, Number(cfg.speed) || 1.0));
-        utter.pitch = Math.min(2, Math.max(0.5, (Number(cfg.pitch) || 1.0) * (vObj.pitchMod || 1.0)));
-        const match = window.speechSynthesis.getVoices().find((v) => v.lang?.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase()));
-        if (match) utter.voice = match;
-        utter.onend = () => setIsSpeaking(false);
-        utter.onerror = () => setIsSpeaking(false);
-        window.speechSynthesis.speak(utter);
-        return;
-      }
-    } catch {}
-    setTimeout(() => setIsSpeaking(false), 3000);
-  }, [draftConfig]);
-
   const stopSpeaking = useCallback(() => {
     setIsSpeaking(false);
-    try { window.speechSynthesis?.cancel(); } catch {}
+    if (previewAudioRef.current) {
+      try {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.currentTime = 0;
+        if (previewAudioRef.current.src?.startsWith('blob:')) URL.revokeObjectURL(previewAudioRef.current.src);
+      } catch {}
+      previewAudioRef.current = null;
+    }
   }, []);
 
-  const handleLogin = (e) => {
-    e.preventDefault();
-    setLoginError('');
-    const cleanEmail = loginEmail.trim().toLowerCase();
-    const validEmail = cleanEmail === 'aria@gmail.conm' || cleanEmail === 'aria@gmail.com';
-    const validPass = loginPassword === 'Ahad@123';
-    setLoginLoading(true);
-    setTimeout(() => {
-      setLoginLoading(false);
-      if (validEmail && validPass) {
-        const nextSession = {
-          email: loginEmail.trim(),
-          name: 'Aria Manager',
-          role: 'Lead Manager',
-          loggedInAt: new Date().toLocaleString('en-IN')
-        };
-        setSession(nextSession);
-        try { if (keepSignedIn) localStorage.setItem(STORAGE_SESSION, JSON.stringify(nextSession)); } catch {}
-        setActivePage('dashboard');
-        onNotify?.('Signed in to ARIA Admin Console');
-      } else {
-        setLoginError('Invalid admin credentials. Please check your email and password.');
-        setShakeError(true);
-        setTimeout(() => setShakeError(false), 450);
-      }
-    }, 550);
-  };
+  const playBase64Wav = useCallback((base64) => {
+    stopSpeaking();
+    if (!base64) return;
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    const audio = new Audio(url);
+    previewAudioRef.current = audio;
+    audio.onplay = () => setIsSpeaking(true);
+    audio.onended = () => {
+      setIsSpeaking(false);
+      URL.revokeObjectURL(url);
+      if (previewAudioRef.current === audio) previewAudioRef.current = null;
+    };
+    audio.onerror = () => {
+      setIsSpeaking(false);
+      URL.revokeObjectURL(url);
+      setSimError('Audio playback failed.');
+    };
+    audio.play().catch(() => {
+      setIsSpeaking(false);
+      setSimError('Audio autoplay blocked by browser.');
+    });
+  }, [stopSpeaking]);
+
+  const speakText = useCallback(async (text, cfg = draftConfig, voiceOverride = null) => {
+    setSimError('');
+    const payload = mapCfgToBackend(cfg);
+    if (voiceOverride?.id) payload.voice = voiceOverride.id;
+    try {
+      const res = await fetch(`${API_BASE}/api/tts/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          speaker: payload.voice,
+          speed: payload.speed,
+          language: payload.language
+        })
+      });
+      if (!res.ok) throw new Error(`TTS preview failed (${res.status})`);
+      const data = await res.json();
+      if (!data.audio_base64) throw new Error('No audio returned');
+      playBase64Wav(data.audio_base64);
+    } catch (err) {
+      setIsSpeaking(false);
+      setSimError(err?.message || OFFLINE_SIM_MSG);
+      onNotify?.(`Preview unavailable: ${err?.message || 'Backend offline'}`);
+    }
+  }, [draftConfig, onNotify, playBase64Wav]);
 
   const handleLogout = () => {
     stopSpeaking();
-    setSession(null);
-    setLoginPassword('');
     try { localStorage.removeItem(STORAGE_SESSION); } catch {}
+    if (onLogout) {
+      onLogout();
+      return;
+    }
+    setSession(null);
     onNotify?.('Signed out safely');
   };
 
-  const handleSavePublish = () => {
+  const handleSavePublish = async () => {
     const nextVersion = bumpVersion(savedConfig.version);
     const published = { ...draftConfig, version: nextVersion };
     onConfigChange?.(published);
     try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(published)); } catch {}
+    let savedRemote = false;
+    try {
+      const res = await fetch(`${API_BASE}/api/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mapCfgToBackend(published))
+      });
+      savedRemote = res.ok;
+    } catch {}
     const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
     const entry = {
       id: `aud-${Date.now()}`,
       version: nextVersion,
-      time: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }) + ' · Just now',
-      author: 'Aria Manager',
-      summary: `Published ${vName} (${published.speed.toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength} (~${published.maxWords}w).`
+      time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+      author: session?.name || 'Aria Manager',
+      summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength}${savedRemote ? ' · synced to /api/settings' : ' · saved locally'}.`
     };
     const nextAudit = [entry, ...auditLog].slice(0, 15);
     setAuditLog(nextAudit);
     try { localStorage.setItem(STORAGE_AUDIT, JSON.stringify(nextAudit)); } catch {}
-    onNotify?.(`AI Config ${nextVersion} published live to Voice Assistant!`);
+    onNotify?.(savedRemote ? `AI Config ${nextVersion} published to backend!` : `AI Config ${nextVersion} saved locally (backend offline).`);
   };
 
-  const handleRunSimulator = (promptText) => {
+  const handleRunSimulator = async (promptText) => {
     const p = (promptText ?? simPrompt).trim() || 'Check my order status';
     setSimPrompt(p);
-    const reply = buildSimulatedReply(p, draftConfig, orders[0]);
-    setSimReply(reply);
-    speakText(reply, draftConfig);
+    setSimLoading(true);
+    setSimError('');
+    stopSpeaking();
+    try {
+      const form = new FormData();
+      form.append('call_id', 'ADMIN-SIM');
+      form.append('history', '[]');
+      form.append('voice_settings', JSON.stringify(mapCfgToBackend(draftConfig)));
+      form.append('text_override', p);
+      const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', body: form });
+      if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+      const data = await res.json();
+      setSimReply(data.reply_text || 'No reply text returned.');
+      if (data.audio_base64) playBase64Wav(data.audio_base64);
+    } catch {
+      setSimReply(OFFLINE_SIM_MSG);
+      setSimError(OFFLINE_SIM_MSG);
+    } finally {
+      setSimLoading(false);
+    }
   };
 
   const handleExportCSV = () => {
@@ -638,22 +716,45 @@ export default function AdminPortal({
     });
   }, [orders, orderSearch, orderStatusFilter]);
 
-  const toggleActionItem = (callId, itemId) => {
+  const toggleActionItem = (callKey, itemId) => {
     setCalls?.((prev) =>
       prev.map((c) =>
-        c.id !== callId ? c : { ...c, actionItems: (c.actionItems || []).map((it) => (it.id === itemId ? { ...it, done: !it.done } : it)) }
+        getCid(c) !== callKey ? c : { ...c, actionItems: (c.actionItems || []).map((it) => (it.id === itemId ? { ...it, done: !it.done } : it)) }
       )
     );
   };
 
-  const updateOrderStatus = (orderId, nextStatus) => {
-    setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, status: nextStatus, cancel_eligible: nextStatus === 'Processing' } : o)));
-    onNotify?.(`${orderId} updated to ${nextStatus}`);
+  const persistOrderUpdate = async (orderId, patch, label) => {
+    const prevOrder = orders.find((o) => o.order_id === orderId);
+    if (!prevOrder) return;
+    const nextOrder = { ...prevOrder, ...patch };
+    setOrderError('');
+    setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? nextOrder : o)));
+    try {
+      const res = await fetch(`${API_BASE}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(nextOrder)
+      });
+      if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+      const saved = await res.json();
+      setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, ...saved } : o)));
+      onNotify?.(label);
+    } catch (err) {
+      setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? prevOrder : o)));
+      const msg = `Failed to save ${orderId}: ${err?.message || 'Backend offline'}`;
+      setOrderError(msg);
+      onNotify?.(msg);
+    }
   };
 
+  const updateOrderStatus = (orderId, nextStatus) =>
+    persistOrderUpdate(orderId, { status: nextStatus, cancel_eligible: nextStatus === 'Processing' }, `${orderId} updated to ${nextStatus}`);
+
   const toggleOrderCancelEligible = (orderId) => {
-    setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, cancel_eligible: !o.cancel_eligible } : o)));
-    onNotify?.(`Updated cancel eligibility for ${orderId}`);
+    const current = orders.find((o) => o.order_id === orderId);
+    if (!current) return;
+    persistOrderUpdate(orderId, { cancel_eligible: !current.cancel_eligible }, `Updated cancel eligibility for ${orderId}`);
   };
 
   const sentimentStats = useMemo(() => {
@@ -705,98 +806,22 @@ export default function AdminPortal({
   );
 
   // ============================================================
-  // ADMIN LOGIN GATE
+  // ADMIN AUTH FALLBACK (no hardcoded credentials)
   // ============================================================
   if (!session) {
     return (
-      <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased relative flex items-center justify-center p-4 overflow-x-hidden">
+      <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased flex items-center justify-center p-4">
         {styleBlock}
         {ambientBackdrop}
-        <div className={`relative z-10 w-full max-w-[440px] ${shakeError ? 'animate-shake' : ''}`}>
-          <div className="aria-glass rounded-[28px] p-7 sm:p-9 shadow-[0_32px_90px_rgba(0,0,0,0.68)]">
-            {onBackToSite && (
-              <button type="button" onClick={onBackToSite} className="inline-flex items-center gap-1.5 text-[12px] text-[#9CA3AF] hover:text-white mb-5 cursor-pointer">
-                <ArrowLeft className="w-3.5 h-3.5" />Back to Website
-              </button>
-            )}
-            <div className="flex flex-col items-center text-center mb-7">
-              <div className="mb-4"><AriaLogo size={32} showBadge /></div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/30 text-teal-200 text-[11px] font-medium mb-3">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Authorized Access Only</span>
-              </div>
-              <h1 className="text-[22px] sm:text-[24px] font-semibold tracking-tight text-white">Admin &amp; AI Manager Portal</h1>
-              <p className="text-[12.5px] text-[#9CA3AF] mt-1">Aura Skincare · Voice AI Control Center</p>
-            </div>
-
-            {loginError && (
-              <div className="mb-5 rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[12px] flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleLogin} className="space-y-4">
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#D1D5DB] mb-1.5">Admin Email</label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    required
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    placeholder="Aria@gmail.conm"
-                    className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#101217]/80 border border-white/[0.12] focus:border-purple-400/70 text-[13.5px] text-white placeholder-[#6B7280] outline-none"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-[#D1D5DB] mb-1.5">Password</label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="••••••••"
-                    className="w-full h-11 pl-10 pr-11 rounded-xl bg-[#101217]/80 border border-white/[0.12] focus:border-purple-400/70 text-[13.5px] text-white placeholder-[#6B7280] outline-none"
-                  />
-                  <button type="button" onClick={() => setShowPassword((v) => !v)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-white cursor-pointer" aria-label="Toggle password">
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-              <div className="flex items-center justify-between text-[12px]">
-                <label className="flex items-center gap-2 text-[#D1D5DB] cursor-pointer">
-                  <input type="checkbox" checked={keepSignedIn} onChange={(e) => setKeepSignedIn(e.target.checked)} className="accent-purple-500 rounded" />
-                  Keep me signed in
-                </label>
-                <button type="button" onClick={() => setShowDemoCreds((v) => !v)} className="text-[#C084FC] hover:underline cursor-pointer">
-                  Demo Credentials
-                </button>
-              </div>
-              {showDemoCreds && (
-                <div className="rounded-xl p-3 bg-purple-500/10 border border-purple-400/30 flex items-center justify-between gap-3 text-[11.5px]">
-                  <div className="space-y-0.5 text-[#D1D5DB]">
-                    <div>Email: <strong className="text-white">Aria@gmail.conm</strong> <span className="text-[#9CA3AF]">(.com ok)</span></div>
-                    <div>Pass: <strong className="text-white">Ahad@123</strong></div>
-                  </div>
-                  <button type="button" onClick={() => { setLoginEmail('Aria@gmail.conm'); setLoginPassword('Ahad@123'); setLoginError(''); }} className="px-2.5 py-1.5 rounded-lg bg-purple-500/30 hover:bg-purple-500/45 border border-purple-400/50 text-white font-medium shrink-0 cursor-pointer">
-                    Fill
-                  </button>
-                </div>
-              )}
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="w-full h-12 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[14px] font-semibold text-white flex items-center justify-center gap-2 shadow-[0_0_26px_rgba(147,51,234,0.4)] hover:brightness-110 cursor-pointer"
-              >
-                {loginLoading ? <><Loader2 className="w-4 h-4 animate-spin" /><span>Authenticating...</span></> : <><Shield className="w-4 h-4" /><span>Sign In to Admin Console</span></>}
-              </button>
-            </form>
-          </div>
+        <div className="relative z-10 max-w-md w-full aria-glass rounded-2xl p-6 text-center space-y-4">
+          <div className="flex justify-center"><AriaLogo size={30} showBadge /></div>
+          <h1 className="text-[20px] font-semibold text-white">Admin access required</h1>
+          <p className="text-[12.5px] text-[#9CA3AF]">Please sign in with an authorized admin account to open the console.</p>
+          {onBackToSite && (
+            <button type="button" onClick={onBackToSite} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[13px] font-semibold cursor-pointer">
+              Back to Website
+            </button>
+          )}
         </div>
       </div>
     );
@@ -805,8 +830,33 @@ export default function AdminPortal({
   // ============================================================
   // AUTHENTICATED ADMIN WORKSPACE
   // ============================================================
-  const trendData = trendRange === '7D' ? TREND_7D : TREND_30D;
-  const maxCalls = Math.max(...trendData.map((d) => d.calls));
+  const trendData = (() => {
+    const buckets = new Map();
+    calls.forEach((c) => {
+      const label = String(c.timestamp || 'Today').split(',')[0].trim() || 'Today';
+      const cur = buckets.get(label) || { label, calls: 0, resolved: 0 };
+      cur.calls += 1;
+      if (c.resolution_status === 'RESOLVED') cur.resolved += 1;
+      buckets.set(label, cur);
+    });
+    const list = Array.from(buckets.values());
+    return trendRange === '7D' ? list.slice(-7) : list.slice(-30);
+  })();
+  const maxCalls = Math.max(1, ...trendData.map((d) => d.calls));
+  const intentBreakdown = (() => {
+    if (!calls.length) return [];
+    const counts = new Map();
+    calls.forEach((c) => {
+      const k = c.customer_intent || 'GENERAL_INQUIRY';
+      counts.set(k, (counts.get(k) || 0) + 1);
+    });
+    const colors = ['bg-purple-500', 'bg-teal-400', 'bg-indigo-400', 'bg-amber-400'];
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 4)
+      .map(([label, count], idx) => ({ label, pct: Math.round((count / calls.length) * 100), color: colors[idx % colors.length] }));
+  })();
+  const followUpCalls = calls.filter((c) => c.handed_off_to_human || c.resolution_status !== 'RESOLVED');
   const navItems = [
     { id: 'dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
     { id: 'voice-manager', label: 'AI Voice Manager', icon: SlidersHorizontal },
@@ -933,7 +983,7 @@ export default function AdminPortal({
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
                 {[
                   { label: 'Recorded Calls', value: String(calls.length), delta: 'Live', icon: PhoneCall },
-                  { label: 'AI Resolution Rate', value: `${calls.length ? Math.round((calls.filter((c) => c.status !== 'Escalated').length / calls.length) * 100) : 0}%`, delta: '+3.1%', icon: Sparkles },
+                  { label: 'AI Resolution Rate', value: `${calls.length ? Math.round((calls.filter((c) => c.resolution_status === 'RESOLVED').length / calls.length) * 100) : 0}%`, delta: 'Live', icon: Sparkles },
                   { label: 'Avg. Handle Time', value: avgDuration, delta: 'Live', icon: Clock },
                   { label: 'Positive Sentiment', value: `${sentimentStats.posPct}%`, delta: `${orders.length} Orders`, icon: TrendingUp }
                 ].map((kpi) => {
@@ -980,6 +1030,9 @@ export default function AdminPortal({
                     </div>
                   </div>
                   <div className="relative h-52 w-full">
+                    {trendData.length === 0 ? (
+                      <div className="h-full flex items-center justify-center text-[12.5px] text-[#6B7280]">No call volume yet — complete a call to populate trends.</div>
+                    ) : (
                     <svg viewBox="0 0 560 190" className="w-full h-full overflow-visible">
                       {[0, 0.5, 1].map((t) => <line key={t} x1="20" y1={160 - t * 130} x2="540" y2={160 - t * 130} stroke="rgba(255,255,255,0.06)" strokeDasharray="4 4" />)}
                       {trendData.map((d, i) => {
@@ -996,6 +1049,7 @@ export default function AdminPortal({
                         );
                       })}
                     </svg>
+                    )}
                     {hoveredBar && (
                       <div className="absolute top-0 right-0 aria-glass-strong rounded-lg px-2.5 py-1.5 text-[11px] tabular-nums">
                         <strong className="text-white">{hoveredBar.label}:</strong> <span className="text-purple-300">{hoveredBar.calls} calls</span> · <span className="text-teal-300">{hoveredBar.resolved} resolved</span>
@@ -1020,18 +1074,29 @@ export default function AdminPortal({
                     </div>
                   </div>
                   <div className="space-y-2 text-[11.5px]">
-                    {[
-                      { label: 'Order Status', pct: 46, color: 'bg-purple-500' },
-                      { label: 'Cancellation', pct: 22, color: 'bg-teal-400' },
-                      { label: 'Product Advice', pct: 20, color: 'bg-indigo-400' },
-                      { label: 'Human Handoff', pct: 12, color: 'bg-amber-400' }
-                    ].map((it) => (
+                    {intentBreakdown.length === 0 ? (
+                      <div className="text-[#6B7280] text-[12px]">No intent data yet.</div>
+                    ) : intentBreakdown.map((it) => (
                       <div key={it.label}>
                         <div className="flex justify-between text-[#D1D5DB] mb-1"><span>{it.label}</span><span className="tabular-nums text-white">{it.pct}%</span></div>
                         <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden"><div className={`h-full rounded-full ${it.color}`} style={{ width: `${it.pct}%` }} /></div>
                       </div>
                     ))}
                   </div>
+                  {followUpCalls.length > 0 && (
+                    <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
+                      <div className="text-[11px] font-semibold text-amber-300">Follow-up Queue ({followUpCalls.length})</div>
+                      {followUpCalls.slice(0, 3).map((fc) => {
+                        const key = getCid(fc);
+                        return (
+                          <button key={key} type="button" onClick={() => { setSelectedCallId(key); changePage('calls'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-[11px] text-amber-100 flex justify-between cursor-pointer">
+                            <span className="truncate">{fc.name || key}</span>
+                            <span className="shrink-0 ml-2 text-amber-300">{fc.resolution_status || 'FOLLOW_UP'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1042,20 +1107,23 @@ export default function AdminPortal({
                     <button type="button" onClick={() => changePage('calls')} className="text-[12px] text-[#C084FC] hover:underline cursor-pointer">View All →</button>
                   </div>
                   <div className="space-y-2">
-                    {calls.slice(0, 4).map((c) => (
-                      <button key={c.id} type="button" onClick={() => { setSelectedCallId(c.id); setActivePage('calls'); }} className="w-full text-left p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3 cursor-pointer">
+                    {calls.slice(0, 4).map((c) => {
+                      const key = getCid(c);
+                      return (
+                      <button key={key} type="button" onClick={() => { setSelectedCallId(key); changePage('calls'); }} className="w-full text-left p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3 cursor-pointer">
                         <div className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500/80 to-indigo-500/80 flex items-center justify-center text-[11.5px] font-bold text-white">{initialsOf(c.name)}</div>
                           <div>
                             <div className="text-[13px] font-semibold text-white">{c.name}</div>
-                            <div className="text-[11px] text-[#9CA3AF] tabular-nums">{c.callCode || c.id} · {formatSec(c.durationSec)} · {c.timestamp}</div>
+                            <div className="text-[11px] text-[#9CA3AF] tabular-nums">{c.callCode || key} · {formatSec(c.durationSec)} · {c.timestamp}</div>
                           </div>
                         </div>
                         <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${c.sentiment === 'Positive' ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : (c.sentiment === 'Review' || c.sentiment === 'Needs Review') ? 'bg-amber-500/15 border-amber-400/35 text-amber-300' : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200'}`}>
                           {c.sentiment === 'Review' ? 'Needs Review' : (c.sentiment || 'Neutral')}
                         </span>
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
                 <div className="lg:col-span-5 aria-glass rounded-2xl p-5">
@@ -1105,7 +1173,10 @@ export default function AdminPortal({
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                 <div className="xl:col-span-7 space-y-4">
                   <div className="aria-glass rounded-2xl p-5">
-                    <h2 className="text-[15px] font-semibold text-white mb-3 flex items-center gap-2"><Mic className="w-4 h-4 text-[#C084FC]" />1. AI Voice Selection</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Mic className="w-4 h-4 text-[#C084FC]" />1. AI Voice Selection</h2>
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                       {VOICES.map((v) => (
                         <div key={v.id} onClick={() => setDraftConfig((d) => ({ ...d, voiceId: v.id }))} className={`cursor-pointer rounded-xl p-3 border transition-all ${draftConfig.voiceId === v.id ? 'bg-purple-500/20 border-purple-400/60 shadow-[0_0_16px_rgba(147,51,234,0.25)]' : 'bg-white/[0.03] border-white/[0.08] hover:border-white/20'}`}>
@@ -1122,24 +1193,33 @@ export default function AdminPortal({
                   </div>
 
                   <div className="aria-glass rounded-2xl p-5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Volume2 className="w-4 h-4 text-[#5EEAD4]" />2. Speaking Speed &amp; Pitch</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Volume2 className="w-4 h-4 text-[#5EEAD4]" />2. Speaking Speed &amp; Pitch</h2>
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">Live (next reply)</span>
+                      </div>
                       <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-200 text-[12px] font-semibold tabular-nums">{draftConfig.speed.toFixed(2)}x</span>
                     </div>
-                    <input type="range" min="0.75" max="1.5" step="0.05" value={draftConfig.speed} onChange={(e) => setDraftConfig((d) => ({ ...d, speed: parseFloat(e.target.value) }))} className="aria-slider w-full" />
+                    <input type="range" min="0.7" max="1.3" step="0.05" value={Math.max(0.7, Math.min(1.3, Number(draftConfig.speed) || 1.0))} onChange={(e) => setDraftConfig((d) => ({ ...d, speed: parseFloat(e.target.value) }))} className="aria-slider w-full" />
                     <div className="flex flex-wrap gap-2">
-                      {[['0.8x Slow', 0.8], ['1.0x Normal', 1.0], ['1.15x Brisk', 1.15], ['1.3x Fast', 1.3]].map(([label, val]) => (
+                      {[['0.7x Slow', 0.7], ['1.0x Normal', 1.0], ['1.15x Brisk', 1.15], ['1.3x Fast', 1.3]].map(([label, val]) => (
                         <button key={label} type="button" onClick={() => setDraftConfig((d) => ({ ...d, speed: val }))} className={`px-3 py-1 rounded-full text-[11.5px] font-medium border tabular-nums cursor-pointer ${Math.abs(draftConfig.speed - val) < 0.01 ? 'bg-teal-500/25 border-teal-400/50 text-teal-100' : 'bg-white/[0.04] border-white/10 text-[#D1D5DB]'}`}>{label}</button>
                       ))}
                     </div>
-                    <div className="pt-2 border-t border-white/[0.07]">
-                      <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Voice Pitch</span><span className="tabular-nums text-white font-medium">{draftConfig.pitch.toFixed(2)}</span></div>
-                      <input type="range" min="0.8" max="1.2" step="0.02" value={draftConfig.pitch} onChange={(e) => setDraftConfig((d) => ({ ...d, pitch: parseFloat(e.target.value) }))} className="aria-slider w-full" />
+                    <div className="pt-2 border-t border-white/[0.07] opacity-60">
+                      <div className="flex items-center justify-between text-[12px] text-[#D1D5DB] mb-1.5">
+                        <span className="flex items-center gap-2">Voice Pitch <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 border border-amber-400/35 text-amber-200">Not supported by provider</span></span>
+                        <span className="tabular-nums text-[#9CA3AF] font-medium">{Number(draftConfig.pitch || 1).toFixed(2)}</span>
+                      </div>
+                      <input type="range" min="0.8" max="1.2" step="0.02" value={draftConfig.pitch} disabled className="aria-slider w-full cursor-not-allowed" />
                     </div>
                   </div>
 
                   <div className="aria-glass rounded-2xl p-5">
-                    <h2 className="text-[15px] font-semibold text-white mb-3 flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#C084FC]" />3. Conversation Tone</h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#C084FC]" />3. Conversation Tone</h2>
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">Live (next reply)</span>
+                    </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {TONES.map((t) => (
                         <button key={t.id} type="button" onClick={() => setDraftConfig((d) => ({ ...d, tone: t.id }))} className={`text-left p-3 rounded-xl border cursor-pointer ${draftConfig.tone === t.id ? 'bg-purple-500/20 border-purple-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB] hover:border-white/20'}`}>
@@ -1152,7 +1232,10 @@ export default function AdminPortal({
 
                   <div className="aria-glass rounded-2xl p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Globe className="w-4 h-4 text-indigo-300" />4. Language &amp; Region</h2>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Globe className="w-4 h-4 text-indigo-300" />4. Language &amp; Region</h2>
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
+                      </div>
                       <label className="flex items-center gap-2 text-[12px] text-[#D1D5DB] cursor-pointer">
                         <input type="checkbox" checked={draftConfig.autoDetectLang} onChange={(e) => setDraftConfig((d) => ({ ...d, autoDetectLang: e.target.checked }))} className="accent-teal-400" />Auto-detect language
                       </label>
@@ -1168,8 +1251,11 @@ export default function AdminPortal({
                   </div>
 
                   <div className="aria-glass rounded-2xl p-5 space-y-4">
-                    <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><MessageSquare className="w-4 h-4 text-[#C084FC]" />5. Reply Length &amp; Verbosity</h2>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><MessageSquare className="w-4 h-4 text-[#C084FC]" />5. Reply Length &amp; Custom Instructions</h2>
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {REPLY_LENGTHS.map((rl) => (
                         <button key={rl.id} type="button" onClick={() => setDraftConfig((d) => ({ ...d, replyLength: rl.id, maxWords: rl.defaultWords }))} className={`text-left p-3.5 rounded-xl border cursor-pointer ${draftConfig.replyLength === rl.id ? 'bg-purple-500/20 border-purple-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'}`}>
                           <div className="text-[13.5px] font-semibold">{rl.id}</div>
@@ -1180,6 +1266,13 @@ export default function AdminPortal({
                     <div>
                       <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Max Words per Reply</span><span className="tabular-nums text-white font-semibold">{draftConfig.maxWords} words</span></div>
                       <input type="range" min="20" max="140" step="5" value={draftConfig.maxWords} onChange={(e) => setDraftConfig((d) => ({ ...d, maxWords: parseInt(e.target.value, 10) }))} className="aria-slider w-full" />
+                    </div>
+                    <div className="pt-2 border-t border-white/[0.07]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label className="text-[12px] font-medium text-[#D1D5DB]">Custom Instructions</label>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 border border-amber-400/35 text-amber-200">Policy always wins (cannot override Section 5)</span>
+                      </div>
+                      <textarea rows={3} value={draftConfig.customInstructions || ''} onChange={(e) => setDraftConfig((d) => ({ ...d, customInstructions: e.target.value }))} placeholder="Optional promo or phrasing notes (cannot override verification/cancellation/medical policies)..." className="w-full p-3 rounded-xl bg-[#101217]/80 border border-white/[0.1] focus:border-purple-400/60 text-[12.5px] text-white outline-none resize-none" />
                     </div>
                   </div>
 
@@ -1233,7 +1326,7 @@ export default function AdminPortal({
                       <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/35 tabular-nums">{draftConfig.replyLength} (~{draftConfig.maxWords}w)</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {['Check my order status', `Cancel order ${orders[0]?.order_id || 'ORD-4821'}`, 'Recommend serum for dry skin', 'Speak to a human'].map((qp) => (
+                      {['Check my order status', 'Cancel my order', 'Recommend serum for dry skin', 'Speak to a human'].map((qp) => (
                         <button key={qp} type="button" onClick={() => handleRunSimulator(qp)} className="px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-purple-500/25 border border-white/10 text-[11px] text-[#D1D5DB] cursor-pointer">{qp}</button>
                       ))}
                     </div>
@@ -1241,18 +1334,20 @@ export default function AdminPortal({
                       <input type="text" value={simPrompt} onChange={(e) => setSimPrompt(e.target.value)} placeholder="Type a custom customer prompt..." className="flex-1 h-10 px-3 rounded-xl bg-[#101217]/80 border border-white/[0.1] text-[12.5px] text-white outline-none focus:border-purple-400/60" />
                       {isSpeaking
                         ? <button type="button" onClick={stopSpeaking} className="px-3.5 h-10 rounded-xl bg-rose-500/25 border border-rose-400/45 text-rose-200 text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"><Square className="w-3.5 h-3.5" />Stop</button>
-                        : <button type="button" onClick={() => handleRunSimulator()} className="px-3.5 h-10 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"><Play className="w-3.5 h-3.5" />Speak</button>}
+                        : <button type="button" disabled={simLoading} onClick={() => handleRunSimulator()} className="px-3.5 h-10 rounded-xl bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white text-[12px] font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer">{simLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}Test</button>}
                     </div>
-                    <div className="rounded-xl p-3.5 bg-purple-500/10 border border-purple-400/30 text-[12.5px] text-[#F3F4F6] leading-relaxed">
-                      <span className="text-[10.5px] font-semibold text-[#C084FC] uppercase tracking-wider block mb-1">Simulated ARIA Output</span>
-                      {simReply}
+                    <div className={`rounded-xl p-3.5 border text-[12.5px] leading-relaxed ${simError ? 'bg-rose-500/10 border-rose-400/35 text-rose-200' : 'bg-purple-500/10 border-purple-400/30 text-[#F3F4F6]'}`}>
+                      <span className={`text-[10.5px] font-semibold uppercase tracking-wider block mb-1 ${simError ? 'text-rose-300' : 'text-[#C084FC]'}`}>Live ARIA Output (/api/voice/turn)</span>
+                      {simLoading ? 'Waiting for live backend reply...' : (simReply || 'Click Test or pick a prompt to query the live backend.')}
                     </div>
                   </div>
 
                   <div className="aria-glass rounded-2xl p-5">
                     <h3 className="text-[14px] font-semibold text-white mb-3">Configuration Audit Log</h3>
                     <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
-                      {auditLog.map((a) => (
+                      {auditLog.length === 0 ? (
+                        <div className="text-[12px] text-[#6B7280] text-center py-4">No saved changes yet. Click Save &amp; Publish Live to log a change.</div>
+                      ) : auditLog.map((a) => (
                         <div key={a.id} className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[11.5px]">
                           <div className="flex items-center justify-between mb-1">
                             <span className="px-2 py-0.5 rounded-md bg-purple-500/20 text-purple-200 font-semibold tabular-nums">{a.version}</span>
@@ -1289,12 +1384,15 @@ export default function AdminPortal({
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-3 aria-glass rounded-2xl p-3 space-y-2 max-h-[640px] overflow-y-auto">
-                  {filteredCalls.length === 0 ? <div className="text-[12px] text-[#6B7280] text-center py-6">No matching calls</div> : filteredCalls.map((c) => (
-                    <button key={c.id} type="button" onClick={() => { setSelectedCallId(c.id); setIsPlayingCall(false); setCallPlaySec(0); }} className={`w-full text-left p-3 rounded-xl border cursor-pointer ${selectedCall?.id === c.id ? 'bg-purple-500/20 border-purple-400/50' : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'}`}>
+                  {filteredCalls.length === 0 ? <div className="text-[12px] text-[#6B7280] text-center py-6">No matching calls</div> : filteredCalls.map((c) => {
+                    const key = getCid(c);
+                    return (
+                    <button key={key} type="button" onClick={() => setSelectedCallId(key)} className={`w-full text-left p-3 rounded-xl border cursor-pointer ${getCid(selectedCall) === key ? 'bg-purple-500/20 border-purple-400/50' : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'}`}>
                       <div className="flex items-center justify-between"><span className="text-[13px] font-semibold text-white truncate">{c.name}</span><span className="text-[11px] text-[#9CA3AF] tabular-nums">{formatSec(c.durationSec)}</span></div>
-                      <div className="text-[11px] text-[#9CA3AF] mt-0.5 tabular-nums">{c.callCode || c.id} · {c.status}</div>
+                      <div className="text-[11px] text-[#9CA3AF] mt-0.5 tabular-nums">{c.callCode || key} · {c.status}</div>
                     </button>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {selectedCall && (
@@ -1307,22 +1405,55 @@ export default function AdminPortal({
                       <span className="text-[13px] font-semibold text-[#5EEAD4] tabular-nums">{formatSec(selectedCall.durationSec)}</span>
                     </div>
 
+                    {activeCallAudioSrc && (
+                      <audio
+                        ref={callAudioRef}
+                        src={activeCallAudioSrc}
+                        onLoadedMetadata={(e) => setCallAudioDuration(e.currentTarget.duration || 0)}
+                        onTimeUpdate={(e) => setCallPlaySec(e.currentTarget.currentTime || 0)}
+                        onEnded={() => setIsPlayingCall(false)}
+                      />
+                    )}
                     <div className="rounded-xl p-3.5 bg-white/[0.04] border border-white/10 space-y-2.5">
+                      <div className="flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-[#E5E7EB]">
+                          {hasRealCallRecording ? 'Play Call Recording' : 'Play Summary (AI Audio)'}
+                        </span>
+                        {!hasRealCallRecording && <span className="text-[10.5px] text-[#9CA3AF]">No recording stored</span>}
+                      </div>
                       <div className="flex items-center gap-3">
-                        <button type="button" onClick={() => setIsPlayingCall((v) => !v)} className="w-9 h-9 rounded-full bg-purple-600 hover:bg-purple-500 text-white flex items-center justify-center shrink-0 cursor-pointer">
-                          {isPlayingCall ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                        <button type="button" disabled={callLoadingAudio} onClick={handleToggleCallPlay} className="w-9 h-9 rounded-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white flex items-center justify-center shrink-0 cursor-pointer">
+                          {callLoadingAudio ? <Loader2 className="w-4 h-4 animate-spin" /> : isPlayingCall ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                         </button>
-                        <svg viewBox="0 0 240 40" className="flex-1 h-10 cursor-pointer" onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); setCallPlaySec(Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * (selectedCall.durationSec || 60)); }}>
+                        <svg viewBox="0 0 240 40" className={`flex-1 h-10 ${hasRealCallRecording ? 'cursor-pointer' : 'cursor-default'}`} onClick={(e) => {
+                          if (!hasRealCallRecording || !callAudioRef.current) return;
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          const total = callAudioDuration || selectedCall.durationSec || 60;
+                          const target = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * total;
+                          callAudioRef.current.currentTime = target;
+                          setCallPlaySec(target);
+                        }}>
                           {Array.from({ length: 48 }).map((_, i) => {
                             const h = 8 + Math.abs(Math.sin(i * 0.55 + (selectedCall.durationSec || 60))) * 26;
-                            const played = i / 48 <= callPlaySec / Math.max(1, selectedCall.durationSec || 60);
+                            const total = Math.max(1, callAudioDuration || selectedCall.durationSec || 60);
+                            const played = Boolean(activeCallAudioSrc) && i / 48 <= callPlaySec / total;
                             return <rect key={i} x={i * 5} y={20 - h / 2} width="3" height={h} rx="1.5" fill={played ? '#5EEAD4' : 'rgba(168,85,247,0.45)'} />;
                           })}
                         </svg>
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
-                        <span>{formatSec(callPlaySec)} / {formatSec(selectedCall.durationSec)}</span>
-                        <button type="button" onClick={() => setCallPlaySpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : 1))} className="px-2 py-0.5 rounded bg-white/[0.08] text-white font-medium cursor-pointer">{callPlaySpeed}x</button>
+                        <span>
+                          {callLoadingAudio
+                            ? 'Generating summary audio...'
+                            : callAudioError
+                            ? callAudioError
+                            : hasRealCallRecording
+                            ? `${formatSec(callPlaySec)} / ${formatSec(callAudioDuration || selectedCall.durationSec)}`
+                            : activeCallAudioSrc
+                            ? `Summary: ${formatSec(callPlaySec)} / ${formatSec(callAudioDuration)}`
+                            : 'Click play for summary audio'}
+                        </span>
+                        <button type="button" disabled={!activeCallAudioSrc} onClick={() => setCallPlaySpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : 1))} className="px-2 py-0.5 rounded bg-white/[0.08] disabled:opacity-40 text-white font-medium cursor-pointer disabled:cursor-not-allowed">{callPlaySpeed}x</button>
                       </div>
                     </div>
 
@@ -1365,7 +1496,7 @@ export default function AdminPortal({
                       <div className="space-y-2">
                         {(selectedCall.actionItems || []).map((it) => (
                           <label key={it.id} className="flex items-start gap-2.5 text-[12.5px] text-[#D1D5DB] cursor-pointer">
-                            <input type="checkbox" checked={!!it.done} onChange={() => toggleActionItem(selectedCall.id, it.id)} className="accent-purple-500 mt-0.5" />
+                            <input type="checkbox" checked={!!it.done} onChange={() => toggleActionItem(getCid(selectedCall), it.id)} className="accent-purple-500 mt-0.5" />
                             <span className={it.done ? 'line-through text-[#6B7280]' : ''}>{it.text}</span>
                           </label>
                         ))}
@@ -1387,11 +1518,17 @@ export default function AdminPortal({
                     <input type="text" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="Search order ID, customer, product..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#101217]/80 border border-white/10 text-[12.5px] text-white outline-none focus:border-purple-400/50" />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {['All', 'Processing', 'Shipped', 'Delivered', 'Cancelled'].map((st) => (
+                    {['All', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((st) => (
                       <button key={st} type="button" onClick={() => setOrderStatusFilter(st)} className={`px-3 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer ${orderStatusFilter === st ? 'bg-teal-500/25 border-teal-400/50 text-teal-100' : 'bg-white/[0.04] border-white/10 text-[#D1D5DB]'}`}>{st}</button>
                     ))}
                   </div>
                 </div>
+                {orderError && (
+                  <div className="rounded-xl px-3.5 py-2 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px] flex items-center justify-between">
+                    <span>{orderError}</span>
+                    <button type="button" onClick={() => setOrderError('')} className="text-[11px] underline cursor-pointer">Dismiss</button>
+                  </div>
+                )}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-[12.5px] min-w-[760px]">
                     <thead>
@@ -1411,7 +1548,7 @@ export default function AdminPortal({
                         <tr key={o.order_id} className="border-b border-white/[0.05] hover:bg-white/[0.03]">
                           <td className="py-3 px-2 font-semibold text-white tabular-nums">{o.order_id}</td>
                           <td className="py-3 px-2 text-[#D1D5DB]">{o.customer_name}</td>
-                          <td className="py-3 px-2 text-[#9CA3AF] font-mono">••••{o.phone_last4}</td>
+                          <td className="py-3 px-2 text-[#9CA3AF] font-mono">{sysSettings.maskPhones ? `••••${o.phone_last4}` : o.phone_last4}</td>
                           <td className="py-3 px-2 text-[#D1D5DB]">{o.items}</td>
                           <td className="py-3 px-2 font-semibold text-white tabular-nums">{formatINR(o.total)}</td>
                           <td className="py-3 px-2 text-[#9CA3AF]">{o.est_delivery}</td>
@@ -1422,7 +1559,7 @@ export default function AdminPortal({
                           </td>
                           <td className="py-3 px-2">
                             <select value={o.status} onChange={(e) => updateOrderStatus(o.order_id, e.target.value)} className="bg-[#12141E] border border-white/15 rounded-lg px-2 py-1 text-[11.5px] text-white outline-none">
-                              {['Processing', 'Shipped', 'Delivered', 'Cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
+                              {['Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
                             </select>
                           </td>
                         </tr>
@@ -1434,16 +1571,16 @@ export default function AdminPortal({
 
               <div>
                 <h2 className="text-[16px] font-semibold text-white mb-3">Aura Skincare Product Catalog</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {STORE_PRODUCTS.map((p) => (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {CATALOG_PRODUCTS.map((p) => (
                     <div key={p.id} className="aria-glass rounded-2xl p-4 flex flex-col justify-between">
                       <div className="rounded-xl bg-black/25 border border-white/[0.06] py-3 mb-3"><ProductSvgArt shape={p.shape} accent={p.accent} /></div>
                       <div>
-                        <div className="text-[10.5px] text-[#5EEAD4] font-medium">{p.category} · {p.size}</div>
+                        <div className="text-[10.5px] text-[#5EEAD4] font-medium">{p.category} · {p.sizes?.[0]?.label || p.tag}</div>
                         <div className="text-[14.5px] font-semibold text-white mt-0.5">{p.name}</div>
                         <div className="flex items-center justify-between mt-3 pt-2.5 border-t border-white/[0.07]">
                           <span className="text-[15px] font-semibold text-white tabular-nums">{formatINR(p.price)}</span>
-                          <span className="text-[11px] text-emerald-300 tabular-nums">{p.stock} in stock</span>
+                          <span className={`text-[11px] ${p.cod_eligible ? 'text-emerald-300' : 'text-amber-300'}`}>{p.cod_eligible ? p.payment_type : 'Prepaid only'}</span>
                         </div>
                       </div>
                     </div>
@@ -1468,22 +1605,25 @@ export default function AdminPortal({
                 <div className="aria-glass rounded-2xl p-5 space-y-2.5">
                   <h2 className="text-[15px] font-semibold text-white mb-2">Voice Engine &amp; Privacy Toggles</h2>
                   {[
-                    ['speechFallback', 'Browser Web Speech Fallback'],
-                    ['recordingStorage', 'Call Recording Storage'],
-                    ['autoSummaries', 'Auto-Generate AI Summaries'],
-                    ['maskPhones', 'Mask Customer Phone Numbers']
-                  ].map(([key, label]) => (
-                    <label key={key} className="flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[13px] text-[#D1D5DB] cursor-pointer">
-                      <span>{label}</span>
-                      <input type="checkbox" checked={!!sysSettings[key]} onChange={(e) => setSysSettings((s) => ({ ...s, [key]: e.target.checked }))} className="accent-teal-400 w-4 h-4" />
+                    ['maskPhones', 'Mask Customer Phone Numbers', true],
+                    ['speechFallback', 'Browser Web Speech Fallback', false],
+                    ['recordingStorage', 'Call Recording Storage', false],
+                    ['autoSummaries', 'Auto-Generate AI Summaries', false]
+                  ].map(([key, label, active]) => (
+                    <label key={key} className={`flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[13px] text-[#D1D5DB] ${active ? 'cursor-pointer' : 'opacity-55 cursor-not-allowed'}`}>
+                      <span className="flex items-center gap-2">
+                        {label}
+                        {!active && <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Not active</span>}
+                      </span>
+                      <input type="checkbox" disabled={!active} checked={!!sysSettings[key]} onChange={(e) => setSysSettings((s) => ({ ...s, [key]: e.target.checked }))} className="accent-teal-400 w-4 h-4 disabled:cursor-not-allowed" />
                     </label>
                   ))}
                 </div>
                 <div className="aria-glass rounded-2xl p-5 space-y-3">
-                  <h2 className="text-[15px] font-semibold text-white">Webhook Endpoint &amp; Export</h2>
+                  <h2 className="text-[15px] font-semibold text-white">API Endpoint &amp; Export</h2>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 p-2.5 rounded-xl bg-black/35 border border-white/10 text-[11.5px] text-teal-200 truncate font-mono">https://api.auraskincare.in/v2/aria/webhook</code>
-                    <button type="button" onClick={() => { try { navigator.clipboard?.writeText('https://api.auraskincare.in/v2/aria/webhook'); } catch {} setCopiedWebhook(true); setTimeout(() => setCopiedWebhook(false), 1800); onNotify?.('Webhook URL copied'); }} className="px-3 py-2.5 rounded-xl aria-glass hover:bg-white/[0.08] text-white text-[12px] flex items-center gap-1.5 cursor-pointer">
+                    <code className="flex-1 p-2.5 rounded-xl bg-black/35 border border-white/10 text-[11.5px] text-teal-200 truncate font-mono">{API_BASE || 'Not configured'}</code>
+                    <button type="button" disabled={!API_BASE} onClick={() => { try { navigator.clipboard?.writeText(API_BASE); } catch {} setCopiedWebhook(true); setTimeout(() => setCopiedWebhook(false), 1800); onNotify?.('API URL copied'); }} className="px-3 py-2.5 rounded-xl aria-glass hover:bg-white/[0.08] disabled:opacity-40 text-white text-[12px] flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed">
                       {copiedWebhook ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}Copy
                     </button>
                   </div>
