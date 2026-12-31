@@ -657,7 +657,7 @@ export default function App() {
               <button type="button" onClick={() => { setSidebarOpen((v) => !v); setSidebarHovered(false); }} className="hidden lg:flex p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] cursor-pointer" aria-label="Toggle Sidebar">
                 <Menu className="w-4 h-4" />
               </button>
-              <h1 className="text-[14px] font-medium text-[#F3F4F6] truncate">ARIA AI Customer Support Portal</h1>
+              <h1 className="text-[14px] font-medium text-[#F3F4F6] truncate">ARIA Support</h1>
               <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#101217] border border-white/[0.08] text-[11px] text-[#D1D5DB] shrink-0">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#A855F7] shadow-[0_0_8px_#A855F7]" />
                 <span>{activeNav}</span>
@@ -686,32 +686,45 @@ export default function App() {
                 )}
               </div>
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => { setShowProfileMenu((v) => !v); setShowNotifications(false); }}
-                  className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-[#1A1C24]/80 hover:bg-[#252834] border border-white/[0.08] cursor-pointer"
-                >
-                  <div className="w-6 h-6 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[10px] font-semibold text-white">{userInitials}</div>
-                  <span className="hidden sm:inline text-[12px] font-medium text-[#F3F4F6]">{displayName}</span>
-                  <ChevronDown className="w-3.5 h-3.5 text-[#9CA3AF]" />
-                </button>
-                {showProfileMenu && (
-                  <div className="absolute right-0 mt-2 w-40 bg-[#1A1C24] border border-white/[0.1] rounded-xl p-1.5 shadow-2xl z-50 text-xs space-y-0.5">
-                    <button type="button" onClick={() => { setShowProfileMenu(false); navigate('/'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#D1D5DB] hover:bg-white/[0.06] cursor-pointer">
-                      Store Landing
-                    </button>
-                    <button type="button" onClick={() => { setShowProfileMenu(false); openAdmin('/admin/dashboard'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#C084FC] hover:bg-purple-500/15 cursor-pointer">
-                      Admin Portal
-                    </button>
-                    {user && (
+              {!user ? (
+                <div className="flex items-center gap-2">
+                  <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-[#1A1C24]/80 border border-white/[0.08] text-[11.5px] font-medium text-[#D1D5DB]">
+                    Customer
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openAdmin('/admin/dashboard')}
+                    className="px-2.5 py-1 rounded-lg bg-[#1A1C24]/80 hover:bg-[#252834] border border-white/[0.08] text-[11.5px] font-medium text-[#C084FC] cursor-pointer"
+                  >
+                    Admin
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => { setShowProfileMenu((v) => !v); setShowNotifications(false); }}
+                    className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-[#1A1C24]/80 hover:bg-[#252834] border border-white/[0.08] cursor-pointer"
+                  >
+                    <div className="w-6 h-6 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[10px] font-semibold text-white">{userInitials}</div>
+                    <span className="hidden sm:inline text-[12px] font-medium text-[#F3F4F6]">{displayName}</span>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#9CA3AF]" />
+                  </button>
+                  {showProfileMenu && (
+                    <div className="absolute right-0 mt-2 w-40 bg-[#1A1C24] border border-white/[0.1] rounded-xl p-1.5 shadow-2xl z-50 text-xs space-y-0.5">
+                      <button type="button" onClick={() => { setShowProfileMenu(false); navigate('/'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#D1D5DB] hover:bg-white/[0.06] cursor-pointer">
+                        Store Landing
+                      </button>
+                      <button type="button" onClick={() => { setShowProfileMenu(false); openAdmin('/admin/dashboard'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#C084FC] hover:bg-purple-500/15 cursor-pointer">
+                        Admin Portal
+                      </button>
                       <button type="button" onClick={handleLogout} className="w-full text-left px-2.5 py-1.5 rounded-lg text-red-300 hover:bg-red-500/10 cursor-pointer">
                         Logout
                       </button>
-                    )}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </header>
 
