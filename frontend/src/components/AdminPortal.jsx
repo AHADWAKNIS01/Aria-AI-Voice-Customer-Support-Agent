@@ -67,7 +67,17 @@ const mapCfgToBackend = (cfg) => ({
   voice: cfg?.voice || cfg?.voiceId || 'aria-neutral',
   language: cfg?.language || 'Auto-detect',
   reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
-  custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? ''
+  custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? '',
+  max_words: Number(cfg?.max_words ?? cfg?.maxWords) || 35,
+  require_verification: cfg?.require_verification ?? cfg?.requireVerification ?? true,
+  confirm_cancel: cfg?.confirm_cancel ?? cfg?.confirmCancel ?? true,
+  read_order_ids_slowly: cfg?.read_order_ids_slowly ?? cfg?.readOrderIdsSlowly ?? true,
+  auto_escalate_frustrated: cfg?.auto_escalate_frustrated ?? cfg?.autoEscalateFrustrated ?? true,
+  escalation_threshold: Number(cfg?.escalation_threshold ?? cfg?.escalationThreshold) || 72,
+  greeting_script: cfg?.greeting_script ?? cfg?.greetingScript ?? '',
+  verification_script: cfg?.verification_script ?? cfg?.verificationScript ?? '',
+  cancel_script: cfg?.cancel_script ?? cfg?.cancelScript ?? '',
+  closing_script: cfg?.closing_script ?? cfg?.closingScript ?? ''
 });
 
 const TONES = [
@@ -404,12 +414,22 @@ export default function AdminPortal({
         if (!active || !data) return;
         setDraftConfig((prev) => ({
           ...prev,
-          speed: Number(data.speed) || prev.speed,
+          speed: data.speed != null ? Number(data.speed) : prev.speed,
           tone: data.tone || prev.tone,
           voiceId: data.voice || prev.voiceId,
           language: data.language || prev.language,
           replyLength: data.reply_length || prev.replyLength,
-          customInstructions: data.custom_instructions ?? prev.customInstructions ?? ''
+          customInstructions: data.custom_instructions ?? prev.customInstructions ?? '',
+          maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords,
+          requireVerification: data.require_verification ?? prev.requireVerification,
+          confirmCancel: data.confirm_cancel ?? prev.confirmCancel,
+          readOrderIdsSlowly: data.read_order_ids_slowly ?? prev.readOrderIdsSlowly,
+          autoEscalateFrustrated: data.auto_escalate_frustrated ?? prev.autoEscalateFrustrated,
+          escalationThreshold: data.escalation_threshold != null ? Number(data.escalation_threshold) : prev.escalationThreshold,
+          greetingScript: data.greeting_script ?? prev.greetingScript,
+          verificationScript: data.verification_script ?? prev.verificationScript,
+          cancelScript: data.cancel_script ?? prev.cancelScript,
+          closingScript: data.closing_script ?? prev.closingScript
         }));
       })
       .catch(() => {});

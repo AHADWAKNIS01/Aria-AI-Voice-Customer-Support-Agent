@@ -135,6 +135,35 @@ async def voice_turn(
         hist_list = []
 
     system_prompt = build_system_prompt(cfg)
+    runtime_notes: list[str] = []
+    if cfg.get("max_words"):
+        try:
+            mw = max(15, min(200, int(cfg["max_words"])))
+            runtime_notes.append(f"- Keep replies within approximately {mw} words.")
+        except (TypeError, ValueError):
+            pass
+    if cfg.get("read_order_ids_slowly"):
+        runtime_notes.append("- When reading Order IDs aloud, pause slightly between characters (e.g., O-R-D 1-0-3).")
+    if cfg.get("auto_escalate_frustrated"):
+        runtime_notes.append(
+            f"- Escalate to human (`transfer_to_human`) promptly if the caller sounds frustrated (threshold ~{cfg.get('escalation_threshold', 72)}%)."
+        )
+    for key, label in (
+        ("greeting_script", "Opening greeting reference"),
+        ("verification_script", "Verification prompt style"),
+        ("cancel_script", "Cancellation confirmation style"),
+        ("closing_script", "Closing / handoff style"),
+    ):
+        val = str(cfg.get(key) or "").strip()
+        if val:
+            runtime_notes.append(f"- {label}: {val}")
+    if runtime_notes:
+        extra_block = "\n\n### LIVE MANAGER CONTROLS (NEVER OVERRIDE SECTION 5)\n" + "\n".join(runtime_notes) + "\n\n"
+        marker = "### IMMUTABLE AURA SKINCARE POLICIES"
+        if marker in system_prompt:
+            system_prompt = system_prompt.replace(marker, extra_block + marker, 1)
+        else:
+            system_prompt += extra_block
     messages = _build_llm_messages(system_prompt, hist_list, user_text)
 
     tools_used: list[dict[str, Any]] = []

@@ -148,14 +148,15 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load live zero-login orders & calls from FastAPI backend
+  // Load live zero-login orders, calls & settings from FastAPI backend (backend wins over stale localStorage)
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [ordRes, callRes] = await Promise.all([
+        const [ordRes, callRes, cfgRes] = await Promise.all([
           fetch(`${API_BASE}/api/orders`),
-          fetch(`${API_BASE}/api/calls`)
+          fetch(`${API_BASE}/api/calls`),
+          fetch(`${API_BASE}/api/settings`)
         ]);
         if (active && ordRes.ok) {
           const data = await ordRes.json();
@@ -164,6 +165,30 @@ export default function App() {
         if (active && callRes.ok) {
           const data = await callRes.json();
           if (Array.isArray(data)) setCalls(data);
+        }
+        if (active && cfgRes.ok) {
+          const data = await cfgRes.json();
+          if (data && typeof data === 'object') {
+            setAiConfig((prev) => ({
+              ...prev,
+              speed: data.speed != null ? Number(data.speed) : prev.speed,
+              tone: data.tone ?? prev.tone,
+              voiceId: data.voice ?? data.voiceId ?? prev.voiceId,
+              language: data.language ?? prev.language,
+              replyLength: data.reply_length ?? data.replyLength ?? prev.replyLength,
+              customInstructions: data.custom_instructions ?? data.customInstructions ?? prev.customInstructions,
+              maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords,
+              requireVerification: data.require_verification ?? prev.requireVerification,
+              confirmCancel: data.confirm_cancel ?? prev.confirmCancel,
+              readOrderIdsSlowly: data.read_order_ids_slowly ?? prev.readOrderIdsSlowly,
+              autoEscalateFrustrated: data.auto_escalate_frustrated ?? prev.autoEscalateFrustrated,
+              escalationThreshold: data.escalation_threshold != null ? Number(data.escalation_threshold) : prev.escalationThreshold,
+              greetingScript: data.greeting_script ?? prev.greetingScript,
+              verificationScript: data.verification_script ?? prev.verificationScript,
+              cancelScript: data.cancel_script ?? prev.cancelScript,
+              closingScript: data.closing_script ?? prev.closingScript
+            }));
+          }
         }
       } catch {
         // Backend offline — keep local seed/cache
@@ -295,7 +320,17 @@ export default function App() {
           voice: resolved.voice || resolved.voiceId,
           language: resolved.language,
           reply_length: resolved.reply_length || resolved.replyLength,
-          custom_instructions: resolved.custom_instructions || resolved.customInstructions || ''
+          custom_instructions: resolved.custom_instructions ?? resolved.customInstructions ?? '',
+          max_words: resolved.max_words ?? resolved.maxWords,
+          require_verification: resolved.require_verification ?? resolved.requireVerification,
+          confirm_cancel: resolved.confirm_cancel ?? resolved.confirmCancel,
+          read_order_ids_slowly: resolved.read_order_ids_slowly ?? resolved.readOrderIdsSlowly,
+          auto_escalate_frustrated: resolved.auto_escalate_frustrated ?? resolved.autoEscalateFrustrated,
+          escalation_threshold: resolved.escalation_threshold ?? resolved.escalationThreshold,
+          greeting_script: resolved.greeting_script ?? resolved.greetingScript,
+          verification_script: resolved.verification_script ?? resolved.verificationScript,
+          cancel_script: resolved.cancel_script ?? resolved.cancelScript,
+          closing_script: resolved.closing_script ?? resolved.closingScript
         })
       });
     } catch {}
