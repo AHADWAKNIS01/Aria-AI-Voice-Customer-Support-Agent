@@ -63,82 +63,33 @@ const REVIEWS = [
 
 const formatINR = (num) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(num);
 
-const ProductBottleArt = ({ shape = 'dropper', accent = 'violet', size = 'md' }) => {
-  const palettes = {
-    violet: { c1: '#9333EA', c2: '#C084FC', c3: '#2DD4BF', glow: 'rgba(147,51,234,0.42)' },
-    teal: { c1: '#0D9488', c2: '#2DD4BF', c3: '#818CF8', glow: 'rgba(45,212,191,0.38)' },
-    indigo: { c1: '#4F46E5', c2: '#818CF8', c3: '#C084FC', glow: 'rgba(99,102,241,0.4)' },
-    lavender: { c1: '#7E22CE', c2: '#D8B4FE', c3: '#6366F1', glow: 'rgba(192,132,252,0.4)' }
+const ProductBottleArt = ({ shape = 'dropper', accent = 'violet', size = 'md', label = '' }) => {
+  const tints = {
+    violet: { bg: 'from-purple-500/18 via-[#14161D] to-[#0E1015]', text: 'text-purple-200', dot: 'bg-purple-400', border: 'border-purple-400/20' },
+    teal: { bg: 'from-teal-500/16 via-[#14161D] to-[#0E1015]', text: 'text-teal-200', dot: 'bg-teal-400', border: 'border-teal-400/20' },
+    indigo: { bg: 'from-indigo-500/18 via-[#14161D] to-[#0E1015]', text: 'text-indigo-200', dot: 'bg-indigo-400', border: 'border-indigo-400/20' },
+    lavender: { bg: 'from-fuchsia-500/15 via-[#14161D] to-[#0E1015]', text: 'text-fuchsia-200', dot: 'bg-fuchsia-400', border: 'border-fuchsia-400/20' }
   };
-  const p = palettes[accent] || palettes.violet;
-  const uid = `b-${shape}-${accent}-${size}`;
-  const hCls = size === 'sm' ? 'h-16' : 'h-[195px]';
+  const t = tints[accent] || tints.violet;
+  const formLabel = label || (shape === 'jar' ? 'Cream' : shape === 'mist' ? 'Toner' : shape === 'oil' ? 'Gift Set' : 'Serum');
+
+  if (size === 'sm') {
+    return (
+      <div className={`w-full h-14 rounded-lg bg-gradient-to-br ${t.bg} border ${t.border} flex flex-col items-center justify-center select-none`}>
+        <span className={`w-1.5 h-1.5 rounded-full ${t.dot} mb-1`} />
+        <span className="text-[8.5px] font-semibold tracking-[0.2em] text-white/90">AURA</span>
+      </div>
+    );
+  }
 
   return (
-    <div className={`relative w-full ${hCls} flex items-center justify-center select-none`}>
-      <div className="absolute inset-x-8 bottom-3 h-8 rounded-full blur-2xl opacity-70" style={{ background: p.glow }} />
-      <svg viewBox="0 0 220 280" className="h-full w-auto max-w-full drop-shadow-[0_18px_28px_rgba(0,0,0,0.65)]" fill="none">
-        <defs>
-          <linearGradient id={`${uid}-g`} x1="65" y1="70" x2="155" y2="250" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="rgba(255,255,255,0.22)" />
-            <stop offset="35%" stopColor="rgba(18,20,30,0.92)" />
-            <stop offset="100%" stopColor="rgba(10,12,20,0.96)" />
-          </linearGradient>
-          <linearGradient id={`${uid}-l`} x1="70" y1="120" x2="150" y2="245" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={p.c2} stopOpacity="0.82" />
-            <stop offset="55%" stopColor={p.c1} stopOpacity="0.68" />
-            <stop offset="100%" stopColor={p.c3} stopOpacity="0.72" />
-          </linearGradient>
-          <linearGradient id={`${uid}-c`} x1="88" y1="20" x2="132" y2="85" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#3F4252" />
-            <stop offset="50%" stopColor="#14161F" />
-            <stop offset="100%" stopColor="#2A2D3A" />
-          </linearGradient>
-        </defs>
-        <ellipse cx="110" cy="252" rx="68" ry="11" fill={p.glow} opacity="0.45" />
-        {shape === 'dropper' && (
-          <g>
-            <path d="M97 28 C97 16, 123 16, 123 28 L123 50 L97 50 Z" fill={`url(#${uid}-c)`} />
-            <rect x="90" y="48" width="40" height="22" rx="4" fill="#232634" stroke="rgba(255,255,255,0.22)" />
-            <path d="M90 70 C74 74, 62 88, 62 110 L62 232 C62 243, 71 250, 82 250 L138 250 C149 250, 158 243, 158 232 L158 110 C158 88, 146 74, 130 70 Z" fill={`url(#${uid}-g)`} stroke="rgba(255,255,255,0.22)" />
-            <path d="M68 128 C88 122, 132 136, 152 126 L152 231 C152 239, 145 244, 136 244 L84 244 C75 244, 68 239, 68 231 Z" fill={`url(#${uid}-l)`} />
-            <rect x="74" y="148" width="72" height="68" rx="8" fill="rgba(7,8,13,0.72)" stroke="rgba(255,255,255,0.2)" />
-            <text x="110" y="178" textAnchor="middle" fill="#FFF" fontSize="14" fontWeight="600" letterSpacing="4">AURA</text>
-            <text x="110" y="195" textAnchor="middle" fill="#C084FC" fontSize="6.5" letterSpacing="1.6">LUMINA SERUM</text>
-          </g>
-        )}
-        {shape === 'jar' && (
-          <g>
-            <rect x="52" y="106" width="116" height="32" rx="10" fill={`url(#${uid}-c)`} stroke="rgba(255,255,255,0.24)" />
-            <path d="M46 138 L174 138 L174 222 C174 238, 160 248, 144 248 L76 248 C60 248, 46 238, 46 222 Z" fill={`url(#${uid}-g)`} stroke="rgba(255,255,255,0.22)" />
-            <path d="M52 156 L168 156 L168 220 C168 233, 156 242, 142 242 L78 242 C64 242, 52 233, 52 220 Z" fill={`url(#${uid}-l)`} />
-            <rect x="68" y="168" width="84" height="54" rx="8" fill="rgba(7,8,13,0.72)" stroke="rgba(255,255,255,0.2)" />
-            <text x="110" y="192" textAnchor="middle" fill="#FFF" fontSize="14" fontWeight="600" letterSpacing="4">AURA</text>
-            <text x="110" y="207" textAnchor="middle" fill="#2DD4BF" fontSize="6.5" letterSpacing="1.5">VELVET CLOUD</text>
-          </g>
-        )}
-        {shape === 'mist' && (
-          <g>
-            <rect x="92" y="28" width="36" height="40" rx="6" fill={`url(#${uid}-c)`} stroke="rgba(255,255,255,0.2)" />
-            <rect x="74" y="68" width="72" height="180" rx="18" fill={`url(#${uid}-g)`} stroke="rgba(255,255,255,0.22)" />
-            <rect x="80" y="102" width="60" height="140" rx="13" fill={`url(#${uid}-l)`} />
-            <rect x="82" y="138" width="56" height="68" rx="6" fill="rgba(7,8,13,0.72)" stroke="rgba(255,255,255,0.18)" />
-            <text x="110" y="168" textAnchor="middle" fill="#FFF" fontSize="13" fontWeight="600" letterSpacing="3.5">AURA</text>
-            <text x="110" y="183" textAnchor="middle" fill="#818CF8" fontSize="6.2" letterSpacing="1.4">HYDRA MIST</text>
-          </g>
-        )}
-        {shape === 'oil' && (
-          <g>
-            <path d="M98 30 C98 18, 122 18, 122 30 L122 54 L98 54 Z" fill={`url(#${uid}-c)`} />
-            <rect x="88" y="52" width="44" height="24" rx="5" fill="#1E2130" stroke="rgba(255,255,255,0.24)" />
-            <path d="M88 76 C68 84, 58 108, 58 134 L58 214 C58 238, 76 248, 110 248 C144 248, 162 238, 162 214 L162 134 C162 108, 152 84, 132 76 Z" fill={`url(#${uid}-g)`} stroke="rgba(255,255,255,0.22)" />
-            <path d="M64 136 C86 128, 134 142, 156 134 L156 212 C156 232, 140 242, 110 242 C80 242, 64 232, 64 212 Z" fill={`url(#${uid}-l)`} />
-            <rect x="74" y="148" width="72" height="62" rx="8" fill="rgba(7,8,13,0.72)" stroke="rgba(255,255,255,0.22)" />
-            <text x="110" y="176" textAnchor="middle" fill="#FFF" fontSize="14" fontWeight="600" letterSpacing="4">AURA</text>
-            <text x="110" y="191" textAnchor="middle" fill="#D8B4FE" fontSize="6" letterSpacing="1.6">NIGHT OIL</text>
-          </g>
-        )}
-      </svg>
+    <div className={`relative w-full aspect-[4/3] bg-gradient-to-br ${t.bg} flex flex-col items-center justify-center p-5 select-none`}>
+      <div className={`w-10 h-px ${t.dot} opacity-60 mb-3`} />
+      <span className="text-[22px] font-semibold tracking-[0.28em] text-white pl-[0.28em]">AURA</span>
+      <span className={`mt-1.5 text-[10.5px] uppercase tracking-[0.2em] font-medium ${t.text}`}>
+        {formLabel}
+      </span>
+      <div className={`w-10 h-px ${t.dot} opacity-35 mt-3`} />
     </div>
   );
 };
@@ -432,7 +383,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
             return (
               <div key={p.id} className="bg-[#1A1C24] border border-white/[0.08] hover:border-purple-500/40 aura-card-surface rounded-2xl p-4 flex flex-col transition-all">
                 <button type="button" onClick={() => setQuickView(p)} className="relative rounded-xl bg-[#101217] border border-white/[0.06] mb-3 overflow-hidden cursor-pointer">
-                  <ProductBottleArt shape={p.shape} accent={p.accent} />
+                  <ProductBottleArt shape={p.shape} accent={p.accent} label={p.category} />
                   <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] bg-[#15171E]/90 border border-white/10 text-[#D1D5DB]">{p.tag}</span>
                   <span className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-full text-[10px] bg-[#15171E]/90 border border-white/10 text-amber-300 flex items-center gap-1 tabular-nums"><Star className="w-2.5 h-2.5 fill-amber-300" />{p.rating.toFixed(1)}</span>
                 </button>
@@ -554,7 +505,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
         <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4" onClick={() => setQuickView(null)}>
           <div className="bg-[#1A1C24] border border-white/[0.1] rounded-2xl max-w-xl w-full p-6 grid grid-cols-1 sm:grid-cols-2 gap-5 items-center relative" onClick={(e) => e.stopPropagation()}>
             <button type="button" onClick={() => setQuickView(null)} className="absolute right-3.5 top-3.5 p-1.5 rounded-lg text-[#9CA3AF] hover:text-white cursor-pointer"><X className="w-4 h-4" /></button>
-            <div className="rounded-xl bg-[#101217] border border-white/[0.08] p-3"><ProductBottleArt shape={quickView.shape} accent={quickView.accent} /></div>
+            <div className="rounded-xl bg-[#101217] border border-white/[0.08] overflow-hidden"><ProductBottleArt shape={quickView.shape} accent={quickView.accent} label={quickView.category} /></div>
             <div className="space-y-2.5">
               <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-purple-500/20 border border-purple-400/35 text-[#C084FC]">{quickView.tag}</span>
               <h3 className="text-[20px] font-semibold text-white">{quickView.name}</h3>
