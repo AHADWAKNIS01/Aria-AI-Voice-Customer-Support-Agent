@@ -219,11 +219,11 @@ def list_calls() -> list[dict[str, Any]]:
         try:
             res = sb.table("calls").select("*").order("created_at", desc=True).execute()
             if res.data is not None:
-                return res.data
+                return [{**r, "audio_url": r.get("audio_url")} for r in res.data]
         except Exception as exc:
             logger.warning("Supabase list_calls failed; falling back to local JSON: %s", exc)
     with _LOCK:
-        return list(_read_local()["calls"])
+        return [{**c, "audio_url": c.get("audio_url")} for c in _read_local()["calls"]]
 
 
 def save_call(record: dict[str, Any]) -> dict[str, Any]:
@@ -231,6 +231,7 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
     saved = {
         **record,
         "call_id": call_id,
+        "audio_url": record.get("audio_url"),
         "created_at": record.get("created_at") or datetime.now(timezone.utc).isoformat(),
     }
 

@@ -15,6 +15,12 @@ import { computeCallMetrics } from '../data/shared.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
+const resolveAudioUrl = (raw) => {
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('blob:') || raw.startsWith('data:')) return raw;
+  return `${API_BASE}${raw.startsWith('/') ? '' : '/'}${raw}`;
+};
+
 const formatTime = (totalSeconds) => {
   const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
   const mins = Math.floor(safe / 60);
@@ -129,6 +135,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
   const [audioDuration, setAudioDuration] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
   const [muted, setMuted] = useState(false);
+  const [volume, setVolume] = useState(1);
 
   useEffect(() => () => {
     Object.values(ttsCacheRef.current).forEach((u) => {
@@ -180,7 +187,17 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
   }, [filteredCalls, selectedId, calls]);
 
   const selectedKey = getCid(selectedCall);
-  const storedAudioSrc = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const rawStoredAudio = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const cachedAudio = useMemo(() => {
+    if (rawStoredAudio || !selectedKey) return null;
+    try {
+      const map = JSON.parse(localStorage.getItem('aria_call_audio_v1') || '{}');
+      return map[selectedCall?.call_id] || map[selectedKey] || null;
+    } catch {
+      return null;
+    }
+  }, [rawStoredAudio, selectedKey, selectedCall?.call_id]);
+  const storedAudioSrc = resolveAudioUrl(rawStoredAudio || cachedAudio);
   const hasRealRecording = Boolean(storedAudioSrc);
   const audioSrc = storedAudioSrc || generatedUrl || null;
   const playableText = useMemo(() => {
@@ -212,7 +229,8 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
     if (!audioRef.current) return;
     audioRef.current.playbackRate = speed;
     audioRef.current.muted = muted;
-  }, [speed, muted, audioSrc]);
+    audioRef.current.volume = volume;
+  }, [speed, muted, volume, audioSrc]);
 
   useEffect(() => {
     if (audioSrc && pendingPlayRef.current && audioRef.current) {
@@ -502,131 +520,164 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                 </div>
               </div>
 
-              {/* Waveform Player */}
+              {/* Audio Element */}
               {audioSrc && (
                 <audio
                   ref={audioRef}
                   src={audioSrc}
-                  onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
+                  preload="metadata"
+                  onLoadedMetadata={(e) => setAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+                  onDurationChange={(e) => setAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
                   onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime || 0)}
                   onEnded={() => setIsPlaying(false)}
+                  onError={() => {
+                    setIsPlaying(false);
+                    setAudioError('Failed to load recording audio.');
+                  }}
                 />
               )}
-              <div className={`bg-[#1A1C24] border border-white/[0.08] rounded-xl p-4 flex items-center gap-4 ${!canPlay ? 'opacity-65' : ''}`}>
-                <button
-                  type="button"
-                  disabled={!canPlay || loadingAudio}
-                  onClick={handleTogglePlay}
-                  className="w-11 h-11 rounded-full bg-gradient-to-br from-purple-500 to-violet-700 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shadow-[0_0_18px_rgba(168,85,247,0.45)] shrink-0 cursor-pointer transition-all"
-                  aria-label={isPlaying ? 'Pause recording' : 'Play recording'}
-                >
-                  {loadingAudio ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : isPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-current ml-0.5" />
-                  )}
-                </button>
 
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <span className="text-[12px] font-medium text-[#E5E7EB]">
-                      {hasRealRecording ? 'Play Call Recording' : 'Play Summary (AI Audio)'}
-                    </span>
-                    {!hasRealRecording && (
-                      <span className="text-[10.5px] text-[#9CA3AF]">No full recording stored</span>
+              {hasRealRecording ? (
+                /* Primary Full Call Recording Player */
+                <div className="bg-[#1A1C24] border border-purple-500/25 rounded-xl p-4 flex items-center gap-4">
+                  <button
+                    type="button"
+                    disabled={Boolean(audioError)}
+                    onClick={handleTogglePlay}
+                    className="w-11 h-11 rounded-full bg-gradient-to-br from-purple-500 to-violet-700 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shadow-[0_0_18px_rgba(168,85,247,0.45)] shrink-0 cursor-pointer transition-all"
+                    aria-label={isPlaying ? 'Pause full call recording' : 'Play full call recording'}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
                     )}
-                  </div>
+                  </button>
 
-                  {hasRealRecording ? (
-                    <>
-                      {/* Waveform Bars (real call recording only) */}
-                      <div
-                        onClick={handleScrub}
-                        className="h-10 flex items-center gap-[3px] select-none cursor-pointer"
-                        title="Click to seek"
-                      >
-                        {WAVE_BARS.map((h, i) => {
-                          const pct = i / (WAVE_BARS.length - 1);
-                          const played = Boolean(audioSrc) && pct <= progressRatio;
-                          const isCenter = pct > 0.35 && pct < 0.65;
-                          return (
-                            <div
-                              key={i}
-                              style={{ height: `${Math.max(16, h)}%` }}
-                              className={`flex-1 rounded-full transition-colors duration-150 ${
-                                played
-                                  ? isCenter
-                                    ? 'bg-gradient-to-t from-purple-400 to-[#2DD4BF]'
-                                    : 'bg-purple-400'
-                                  : 'bg-white/[0.15]'
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-
-                      {/* Scrubber Bar */}
-                      <div
-                        onClick={handleScrub}
-                        className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
-                      >
-                        <div
-                          style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
-                          className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
-                        >
-                          <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    /* Minimal progress bar for AI summary audio (no fake waveform) */
-                    <div className="my-2 h-1.5 rounded-full bg-white/[0.1] overflow-hidden">
-                      <div
-                        style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] transition-all duration-150"
-                      />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[12px] font-semibold text-[#F3F4F6]">
+                        Full Call Recording
+                      </span>
+                      {audioError && (
+                        <span className="text-[11px] text-rose-400 font-medium">{audioError}</span>
+                      )}
                     </div>
-                  )}
 
-                  <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
-                    <span>
-                      {loadingAudio
-                        ? 'Generating summary audio...'
-                        : hasRealRecording
-                        ? (audioSrc ? `${formatTime(currentSec)} / ${formatTime(totalSec)}` : 'Ready to play')
-                        : audioSrc
-                        ? `Summary: ${formatTime(currentSec)} / ${formatTime(totalSec)}`
-                        : audioError || (canPlay ? 'Click play for summary (AI audio)' : 'Audio unavailable')}
-                    </span>
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={!audioSrc}
-                        onClick={() => setMuted((v) => !v)}
-                        className="hover:text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                        aria-label={muted ? 'Unmute' : 'Mute'}
+                    {/* Waveform Bars */}
+                    <div
+                      onClick={handleScrub}
+                      className="h-10 flex items-center gap-[3px] select-none cursor-pointer"
+                      title="Click to seek"
+                    >
+                      {WAVE_BARS.map((h, i) => {
+                        const pct = i / (WAVE_BARS.length - 1);
+                        const played = !audioError && pct <= progressRatio;
+                        const isCenter = pct > 0.35 && pct < 0.65;
+                        return (
+                          <div
+                            key={i}
+                            style={{ height: `${Math.max(16, h)}%` }}
+                            className={`flex-1 rounded-full transition-colors duration-150 ${
+                              played
+                                ? isCenter
+                                  ? 'bg-gradient-to-t from-purple-400 to-[#2DD4BF]'
+                                  : 'bg-purple-400'
+                                : 'bg-white/[0.15]'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    {/* Scrubber Bar */}
+                    <div
+                      onClick={handleScrub}
+                      className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
+                    >
+                      <div
+                        style={{ width: `${audioError ? 0 : progressRatio * 100}%` }}
+                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
                       >
-                        {muted ? (
-                          <VolumeX className="w-3.5 h-3.5 text-red-400" />
-                        ) : (
-                          <Volume2 className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!audioSrc}
-                        onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
-                        className="hover:text-white disabled:opacity-40 font-medium cursor-pointer disabled:cursor-not-allowed"
-                        title="Change playback speed"
-                      >
-                        {speed.toFixed(speed === 1 || speed === 2 ? 1 : 2)}x
-                      </button>
+                        <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
+                      <span>
+                        {audioError ? 'Recording failed to load' : `${formatTime(currentSec)} / ${formatTime(totalSec)}`}
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setMuted((v) => !v)}
+                          className="hover:text-white cursor-pointer"
+                          aria-label={muted ? 'Unmute' : 'Mute'}
+                        >
+                          {muted || volume === 0 ? (
+                            <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                          ) : (
+                            <Volume2 className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        <input
+                          type="range"
+                          min="0"
+                          max="1"
+                          step="0.05"
+                          value={muted ? 0 : volume}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            setVolume(v);
+                            if (v > 0 && muted) setMuted(false);
+                          }}
+                          className="w-14 accent-purple-500 cursor-pointer"
+                          aria-label="Volume"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
+                          className="hover:text-white font-medium cursor-pointer"
+                          title="Change playback speed"
+                        >
+                          {speed.toFixed(speed === 1 || speed === 2 ? 1 : 2)}x
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
+              ) : (
+                /* Fallback for legacy calls with no stored recording */
+                <div className="bg-[#1A1C24]/70 border border-white/[0.07] rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-[#9CA3AF]">
+                      Recording unavailable
+                    </div>
+                    {(audioError || (generatedUrl && audioDuration > 0)) && (
+                      <div className="text-[11px] text-[#6B7280] tabular-nums mt-0.5">
+                        {audioError ? audioError : `Summary: ${formatTime(currentSec)} / ${formatTime(totalSec)}`}
+                      </div>
+                    )}
+                  </div>
+                  {playableText && (
+                    <button
+                      type="button"
+                      disabled={loadingAudio}
+                      onClick={handleTogglePlay}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.1] text-[11.5px] font-medium text-[#D1D5DB] disabled:opacity-40 cursor-pointer transition-colors shrink-0"
+                    >
+                      {loadingAudio ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : isPlaying ? (
+                        <Pause className="w-3.5 h-3.5" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5" />
+                      )}
+                      <span>{loadingAudio ? 'Loading...' : isPlaying ? 'Pause Summary' : 'Play Summary'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Timestamped Transcript */}
               <div className="space-y-2.5 flex-1">

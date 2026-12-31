@@ -242,6 +242,7 @@ export default function VoiceAssistantView({
   const [transcript, setTranscript] = useState([]);
   const [toolTrace, setToolTrace] = useState([]);
   const [lastLatency, setLastLatency] = useState(null);
+  const [lastAudioUrl, setLastAudioUrl] = useState(null);
   const [copiedId, setCopiedId] = useState(null);
   const [resettingDemo, setResettingDemo] = useState(false);
 
@@ -352,20 +353,38 @@ export default function VoiceAssistantView({
   const stopAndBuildRecording = useCallback(() => new Promise((resolve) => {
     const rec = mixRecorderRef.current;
     mixRecorderRef.current = null;
-    if (!rec || rec.state === 'inactive') {
-      const blob = mixChunksRef.current.length ? new Blob(mixChunksRef.current, { type: 'audio/webm' }) : null;
+    const buildBlob = () => {
+      const mime = (rec?.mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
+      const blob = mixChunksRef.current.length ? new Blob(mixChunksRef.current, { type: mime }) : null;
       mixChunksRef.current = [];
-      resolve(blob && blob.size > 0 ? blob : null);
+      return blob;
+    };
+    if (!rec || rec.state === 'inactive') {
+      resolve(buildBlob());
       return;
     }
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      resolve(buildBlob());
+    };
+    const timer = setTimeout(() => {
+      console.warn('MediaRecorder onstop timed out; finalizing available chunks.');
+      done();
+    }, 2000);
     const prevStop = rec.onstop;
     rec.onstop = (ev) => {
+      clearTimeout(timer);
       if (typeof prevStop === 'function') prevStop(ev);
-      const blob = mixChunksRef.current.length ? new Blob(mixChunksRef.current, { type: 'audio/webm' }) : null;
-      mixChunksRef.current = [];
-      resolve(blob && blob.size > 0 ? blob : null);
+      done();
     };
-    try { rec.stop(); } catch { resolve(null); }
+    try { rec.requestData(); } catch (err) { console.warn('requestData failed:', err); }
+    try { rec.stop(); } catch (err) {
+      clearTimeout(timer);
+      console.warn('mixRecorder stop failed:', err);
+      done();
+    }
   }), []);
 
   const stopAudioPipeline = useCallback(() => {
@@ -509,24 +528,6 @@ export default function VoiceAssistantView({
     setCallPhase(handoff ? 'transferred' : 'saved');
     setStatus('Idle');
 
-    let audioUrl = null;
-    if (recordedBlob && recordedBlob.size > 0) {
-      try {
-        const fd = new FormData();
-        fd.append('file', recordedBlob, `${code}.webm`);
-        const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
-          method: 'POST',
-          body: fd
-        });
-        if (upRes.ok) {
-          const upData = await upRes.json();
-          if (upData.audio_url) {
-            audioUrl = upData.audio_url.startsWith('http') ? upData.audio_url : `${API_BASE}${upData.audio_url}`;
-          }
-        }
-      } catch {}
-    }
-
     const finalTranscript = transcriptOverride ?? transcriptRef.current;
     const finalTools = toolTraceRef.current;
     const finalOrder = verifiedOrderRef.current;
@@ -567,7 +568,7 @@ export default function VoiceAssistantView({
       customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
       voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
       call_summary: summary,
-      audio_url: audioUrl,
+      audio_url: null,
       // Existing UI compatibility fields
       id: code.toLowerCase(),
       callCode: code,
@@ -607,20 +608,66 @@ export default function VoiceAssistantView({
       customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
       voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
       call_summary: summary,
-      audio_url: audioUrl,
+      audio_url: null,
       duration_sec: Math.max(callDurationRef.current, 1),
       transcript: record.transcript,
       action_items: record.actionItems
     };
 
+    // 1. Create the call row FIRST so subsequent audio upload can update audio_url
     try {
-      await fetch(`${API_BASE}/api/calls`, {
+      const saveRes = await fetch(`${API_BASE}/api/calls`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(apiPayload)
       });
-    } catch {
-      // Still persist locally via onSaveCall
+      if (!saveRes.ok) console.warn(`POST /api/calls failed (${saveRes.status})`);
+    } catch (err) {
+      console.warn('POST /api/calls error:', err);
+    }
+
+    // 2. Verify non-empty recording blob and upload to /api/calls/{call_id}/audio
+    let audioUrl = null;
+    if (!recordedBlob || recordedBlob.size === 0) {
+      const msg = `Recording for ${code} was empty (0 bytes); audio was not uploaded.`;
+      console.warn(msg);
+      setErrorBanner(msg);
+    } else {
+      try {
+        const fd = new FormData();
+        fd.append('file', recordedBlob, `${code}.webm`);
+        const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
+          method: 'POST',
+          body: fd
+        });
+        if (!upRes.ok) {
+          const detail = await upRes.text().catch(() => '');
+          throw new Error(`HTTP ${upRes.status} ${detail}`.trim());
+        }
+        const upData = await upRes.json();
+        if (upData.audio_url) {
+          audioUrl = upData.audio_url.startsWith('http') ? upData.audio_url : `${API_BASE}${upData.audio_url}`;
+        } else {
+          throw new Error('Server returned no audio_url');
+        }
+      } catch (err) {
+        const msg = `Recording upload failed for ${code}: ${err.message}`;
+        console.warn(msg);
+        setErrorBanner(msg);
+      }
+    }
+
+    // 3. Merge returned audio_url into record, React state, localStorage, and onSaveCall BEFORE finishing
+    if (audioUrl) {
+      record.audio_url = audioUrl;
+      setLastAudioUrl(audioUrl);
+      try {
+        const cache = JSON.parse(localStorage.getItem('aria_call_audio_v1') || '{}');
+        cache[code] = audioUrl;
+        localStorage.setItem('aria_call_audio_v1', JSON.stringify(cache));
+      } catch (err) {
+        console.warn('Failed to persist audio_url in localStorage:', err);
+      }
     }
     onSaveCall(record);
     onClearInitialContext?.();
@@ -805,7 +852,50 @@ export default function VoiceAssistantView({
     startUtteranceRecording();
   }, [resetSilenceClock, setStatus, startUtteranceRecording, stopPlayback]);
 
+  const ensureMixRecorder = useCallback(async () => {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+    }
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    if (!mixDestRef.current) {
+      mixDestRef.current = ctx.createMediaStreamDestination();
+    }
+    if (!mixRecorderRef.current || mixRecorderRef.current.state === 'inactive') {
+      try {
+        mixChunksRef.current = [];
+        const recMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+          ? 'audio/webm;codecs=opus'
+          : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+        const mixRec = new MediaRecorder(mixDestRef.current.stream, recMime ? { mimeType: recMime } : undefined);
+        mixRec.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) mixChunksRef.current.push(e.data);
+        };
+        mixRec.onerror = (e) => console.warn('mixRecorder error:', e?.error || e);
+        mixRec.start(1000);
+        mixRecorderRef.current = mixRec;
+      } catch (err) {
+        console.warn('mixRecorder init failed:', err);
+        setErrorBanner(`Call recording unavailable: ${err.message}`);
+      }
+    }
+    return ctx;
+  }, []);
+
   const startVadLoop = useCallback(async () => {
+    let ctx = null;
+    try {
+      ctx = await ensureMixRecorder();
+    } catch (err) {
+      console.warn('AudioContext resume failed:', err);
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setMicStatus('Unavailable');
       setErrorBanner('Microphone API unavailable in this browser. You can still type below.');
@@ -816,33 +906,21 @@ export default function VoiceAssistantView({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
       streamRef.current = stream;
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      const ctx = new AudioCtx();
-      audioCtxRef.current = ctx;
+      if (!ctx || ctx.state === 'closed') {
+        ctx = await ensureMixRecorder();
+      } else if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
       const src = ctx.createMediaStreamSource(stream);
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       src.connect(analyser);
       analyserRef.current = analyser;
 
-      // Mixed call recorder: mic -> dest ONLY (never ctx.destination, avoids echo); TTS connects to both
-      try {
-        const mixDest = ctx.createMediaStreamDestination();
-        src.connect(mixDest);
-        mixDestRef.current = mixDest;
-        mixChunksRef.current = [];
-        const recMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-          ? 'audio/webm;codecs=opus'
-          : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-        const mixRec = new MediaRecorder(mixDest.stream, recMime ? { mimeType: recMime } : undefined);
-        mixRec.ondataavailable = (e) => {
-          if (e.data && e.data.size > 0) mixChunksRef.current.push(e.data);
-        };
-        mixRec.start(1000);
-        mixRecorderRef.current = mixRec;
-      } catch {}
+      // Mic -> mixDest ONLY (never ctx.destination, avoids echo); Aria TTS connects to both
+      if (mixDestRef.current) {
+        src.connect(mixDestRef.current);
+      }
 
       const samples = new Uint8Array(analyser.fftSize);
       setMicStatus('Mic Ready');
@@ -907,10 +985,17 @@ export default function VoiceAssistantView({
       setErrorBanner(`Microphone blocked or unavailable (${err.message}). Allow mic access or type below.`);
       return false;
     }
-  }, [finalizeCall, speakViaPreview, startUtteranceRecording, stopUtteranceRecording, triggerBargeIn, setStatus]);
+  }, [ensureMixRecorder, finalizeCall, speakViaPreview, startUtteranceRecording, stopUtteranceRecording, triggerBargeIn, setStatus]);
 
   const handleStartCall = useCallback(async (initialTopic, initialPrompt = null) => {
     stopAudioPipeline();
+    setLastAudioUrl(null);
+    // Create/resume AudioContext synchronously from user click so Chrome never leaves it suspended
+    try {
+      await ensureMixRecorder();
+    } catch (err) {
+      console.warn('AudioContext start/resume failed:', err);
+    }
     const newCallId = `CALL-${Date.now().toString(36).toUpperCase()}-${(crypto.randomUUID?.().slice(0, 4) ?? Math.random().toString(36).slice(2, 6)).toUpperCase()}`;
     setCallId(newCallId);
     callIdRef.current = newCallId;
@@ -956,7 +1041,7 @@ export default function VoiceAssistantView({
         resetSilenceClock(true);
       }
     });
-  }, [resetSilenceClock, sendTurn, setStatus, speakViaPreview, startVadLoop, stopAudioPipeline]);
+  }, [ensureMixRecorder, resetSilenceClock, sendTurn, setStatus, speakViaPreview, startVadLoop, stopAudioPipeline]);
 
   useEffect(() => {
     if (!autoStartSignal) return;

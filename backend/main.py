@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import os
 import re
 import time
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 import httpx
 from dotenv import load_dotenv
@@ -341,7 +344,7 @@ async def api_demo_reset(request: Request, reset_calls: bool = False) -> dict[st
 
 @app.get("/api/calls")
 def api_get_calls() -> list[dict[str, Any]]:
-    return store.list_calls()
+    return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls()]
 
 
 RECORDINGS_DIR = Path(__file__).resolve().parent / "recordings"
@@ -356,7 +359,15 @@ def _safe_call_id(call_id: str) -> str:
     return cid
 
 
-def _set_local_audio_url(call_id: str, audio_url: str) -> None:
+def _set_audio_url(call_id: str, audio_url: str) -> None:
+    sb = store._get_supabase()
+    if sb:
+        try:
+            res = sb.table("calls").update({"audio_url": audio_url}).eq("call_id", call_id).execute()
+            if not res.data:
+                sb.table("calls").update({"audio_url": audio_url}).eq("id", call_id.lower()).execute()
+        except Exception as exc:
+            logger.warning("Supabase update audio_url failed for %s: %s", call_id, exc)
     try:
         with store._LOCK:
             data = store._read_local()
@@ -364,8 +375,8 @@ def _set_local_audio_url(call_id: str, audio_url: str) -> None:
                 if str(c.get("call_id") or c.get("id") or "") == call_id:
                     c["audio_url"] = audio_url
             store._write_local(data)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Local store update audio_url failed for %s: %s", call_id, exc)
 
 
 @app.post("/api/calls/{call_id}/audio")
@@ -389,17 +400,11 @@ async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[
             pub = sb.storage.from_("call-recordings").get_public_url(path_key)
             audio_url = pub if isinstance(pub, str) else (pub.get("publicUrl") or pub.get("public_url") or "")
             if audio_url:
-                try:
-                    sb.table("calls").update({"audio_url": audio_url}).eq("call_id", cid).execute()
-                except Exception:
-                    try:
-                        sb.table("calls").update({"audio_url": audio_url}).eq("id", cid.lower()).execute()
-                    except Exception:
-                        pass
-                _set_local_audio_url(cid, audio_url)
+                _set_audio_url(cid, audio_url)
                 return {"audio_url": audio_url}
-        except Exception:
-            pass
+            logger.warning("Supabase get_public_url returned empty for %s; falling back to local disk", cid)
+        except Exception as exc:
+            logger.warning("Supabase storage upload failed for %s; falling back to local disk: %s", cid, exc)
 
     RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
     target = (RECORDINGS_DIR / f"{cid}.webm").resolve()
@@ -407,7 +412,7 @@ async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[
         raise HTTPException(status_code=400, detail="Invalid recording path")
     target.write_bytes(audio_bytes)
     audio_url = f"/api/calls/{cid}/audio"
-    _set_local_audio_url(cid, audio_url)
+    _set_audio_url(cid, audio_url)
     return {"audio_url": audio_url}
 
 
