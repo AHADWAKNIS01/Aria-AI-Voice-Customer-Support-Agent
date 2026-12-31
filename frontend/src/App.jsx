@@ -545,11 +545,9 @@ export default function App() {
     <div className="min-h-screen lg:h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased flex flex-col lg:overflow-hidden selection:bg-purple-500/30">
       <style>{`
         .aura-brushed-metal {
-          background-color: #161820;
-          background-image:
-            repeating-linear-gradient(0deg, rgba(255,255,255,0.025) 0px, rgba(255,255,255,0.025) 1px, transparent 1px, transparent 2px),
-            linear-gradient(155deg, rgba(255,255,255,0.08) 0%, rgba(18,20,26,0.45) 38%, rgba(255,255,255,0.06) 66%, rgba(10,11,15,0.65) 100%);
-          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+          background-color: rgba(16, 18, 24, 0.9);
+          backdrop-filter: blur(16px);
+          -webkit-backdrop-filter: blur(16px);
         }
         .aura-card-surface { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
       `}</style>
@@ -563,7 +561,7 @@ export default function App() {
           onMouseEnter={() => { if (!sidebarOpen) setSidebarHovered(true); }}
           onMouseLeave={() => setSidebarHovered(false)}
           className={`
-            aura-brushed-metal border border-white/[0.08] rounded-xl shrink-0 flex flex-col z-40 overflow-hidden
+            bg-[#101218]/90 backdrop-blur-xl border border-white/[0.08] rounded-xl shrink-0 flex flex-col z-40 overflow-hidden
             fixed lg:static inset-y-3 left-3 transition-all duration-200
             ${isSidebarExpanded ? 'w-[260px]' : 'w-[72px]'}
             ${sidebarOpenMobile ? 'translate-x-0 w-[260px]' : '-translate-x-[115%] lg:translate-x-0'}
@@ -651,7 +649,7 @@ export default function App() {
 
         {/* Right Workspace */}
         <div className="flex-1 flex flex-col gap-3 min-w-0 min-h-0">
-          <header className="aura-brushed-metal h-11 shrink-0 rounded-xl border border-white/[0.08] px-3.5 flex items-center justify-between gap-2 relative z-20">
+          <header className="bg-[#101218]/90 backdrop-blur-xl h-11 shrink-0 rounded-xl border border-white/[0.08] px-3.5 flex items-center justify-between gap-2 relative z-20">
             <div className="flex items-center gap-2.5 min-w-0">
               <button type="button" onClick={() => setSidebarOpenMobile(true)} className="lg:hidden p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] cursor-pointer" aria-label="Open Sidebar">
                 <Menu className="w-4 h-4" />
