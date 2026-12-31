@@ -583,11 +583,29 @@ export default function VoiceAssistantView({
       notes: summary
     };
 
+    const apiPayload = {
+      call_id: code,
+      customer_intent: intentCode,
+      order_id: finalOrder?.order_id || handoff?.order_id || null,
+      customer_verified: Boolean(finalOrder),
+      resolution_status: resolutionStatus,
+      tools_used: toolNames,
+      handed_off_to_human: Boolean(handoff),
+      language: cfg.language,
+      customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
+      voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
+      call_summary: summary,
+      audio_url: audioUrl,
+      duration_sec: Math.max(callDurationRef.current, 1),
+      transcript: record.transcript,
+      action_items: record.actionItems
+    };
+
     try {
       await fetch(`${API_BASE}/api/calls`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record)
+        body: JSON.stringify(apiPayload)
       });
     } catch {
       // Still persist locally via onSaveCall
