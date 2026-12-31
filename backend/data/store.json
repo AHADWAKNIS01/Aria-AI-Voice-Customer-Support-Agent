@@ -1,0 +1,471 @@
+{
+  "orders": [
+    {
+      "order_id": "ORD-101",
+      "customer_name": "Priya Sharma",
+      "phone_last4": "4321",
+      "items": "Vitamin C Serum (30ml)",
+      "total": 699,
+      "payment_type": "Prepaid",
+      "status": "Out for Delivery",
+      "est_delivery": "Expected by 6 PM today",
+      "tracking": "BlueDart BD-982103",
+      "notes": "BlueDart BD-982103. Expected by 6 PM today.",
+      "cancel_eligible": false
+    },
+    {
+      "order_id": "ORD-102",
+      "customer_name": "Rahul Verma",
+      "phone_last4": "8890",
+      "items": "Hydrating Sunscreen SPF 50",
+      "total": 499,
+      "payment_type": "Prepaid",
+      "status": "Delivered",
+      "est_delivery": "Delivered 14 days ago",
+      "tracking": "Delhivery DL-441029",
+      "notes": "Delhivery DL-441029. Delivered 14 days ago.",
+      "cancel_eligible": false
+    },
+    {
+      "order_id": "ORD-103",
+      "customer_name": "Ananya Patel",
+      "phone_last4": "1177",
+      "items": "Green Tea Face Wash + Toner",
+      "total": 850,
+      "payment_type": "COD",
+      "status": "Processing",
+      "est_delivery": "Ordered 3 hours ago",
+      "tracking": null,
+      "notes": "Ordered 3 hours ago.",
+      "cancel_eligible": true
+    },
+    {
+      "order_id": "ORD-104",
+      "customer_name": "Karan Mehta",
+      "phone_last4": "5602",
+      "items": "Night Repair Cream",
+      "total": 1250,
+      "payment_type": "Prepaid",
+      "status": "Delivered",
+      "est_delivery": "Delivered 3 days ago",
+      "tracking": "BlueDart BD-982377",
+      "notes": "BlueDart BD-982377. Delivered 3 days ago.",
+      "cancel_eligible": false
+    },
+    {
+      "order_id": "ORD-105",
+      "customer_name": "Sneha Iyer",
+      "phone_last4": "7345",
+      "items": "Skincare Gift Box",
+      "total": 2799,
+      "payment_type": "Prepaid",
+      "status": "Shipped",
+      "est_delivery": "Expected in 2 days",
+      "tracking": "Delhivery DL-441506",
+      "notes": "Delhivery DL-441506. Expected in 2 days.",
+      "cancel_eligible": false
+    },
+    {
+      "order_id": "ORD-106",
+      "customer_name": "Imran Khan",
+      "phone_last4": "2468",
+      "items": "Rose Toner (glass bottle)",
+      "total": 450,
+      "payment_type": "COD",
+      "status": "Delivered",
+      "est_delivery": "Delivered yesterday",
+      "tracking": "BlueDart BD-982410",
+      "notes": "BlueDart BD-982410. Delivered yesterday.",
+      "cancel_eligible": false
+    }
+  ],
+  "calls": [
+    {
+      "call_id": "CALL-9979",
+      "customer_intent": "HUMAN_HANDOFF",
+      "order_id": "ORD-101",
+      "customer_verified": false,
+      "resolution_status": "HANDED_OFF",
+      "tools_used": [
+        "transfer_to_human"
+      ],
+      "handed_off_to_human": true,
+      "language": "en-IN",
+      "customer_sentiment": "NEGATIVE",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Customer reports damaged order, needs replacement",
+      "id": "call-9979",
+      "callCode": "CALL-9979",
+      "name": "Priya Sharma",
+      "status": "Escalated",
+      "type": "completed",
+      "durationSec": 21,
+      "timestamp": "Dec 31, 05:03 PM",
+      "isTicking": false,
+      "avatarType": "initials",
+      "aiStatus": "Flagged",
+      "sentiment": "Review",
+      "aiQualityScore": 80,
+      "summary": "Customer reports damaged order, needs replacement",
+      "toolsUsed": [
+        {
+          "name": "transfer_to_human",
+          "input": {
+            "order_id": "ORD-101",
+            "reason": "Damaged item",
+            "summary": "Customer reports damaged order, needs replacement"
+          },
+          "output": {
+            "transferred": true,
+            "status_code": 200,
+            "handoff_card": {
+              "customer": "Priya Sharma",
+              "order_id": "ORD-101",
+              "reason": "Damaged item",
+              "summary": "Customer reports damaged order, needs replacement"
+            }
+          },
+          "status": 200,
+          "timestamp": "00:15"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "CALL-9979-1",
+          "text": "Follow up: Damaged item",
+          "done": false
+        }
+      ],
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?",
+          "latency": null
+        },
+        {
+          "time": "00:08",
+          "speaker": "Customer",
+          "text": "order damage",
+          "latency": null
+        },
+        {
+          "time": "00:08",
+          "speaker": "AI",
+          "text": "I’m sorry to hear your order arrived damaged. Could you please share your Order ID and the last 4 digits of the phone number you used for the purchase? This will help us connect you to a specialist right away.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1162,
+            "tts_ms": 1983,
+            "total_ms": 3413
+          }
+        },
+        {
+          "time": "00:15",
+          "speaker": "Customer",
+          "text": "ORD-101 4321",
+          "latency": null
+        },
+        {
+          "time": "00:15",
+          "speaker": "Tool",
+          "text": "transfer_to_human({\"order_id\":\"ORD-101\",\"reason\":\"Damaged item\",\"summary\":\"Customer reports damaged order, needs replacement\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:15",
+          "speaker": "AI",
+          "text": "Your request has been transferred to a human specialist who will assist you with the damaged order. They'll be with you shortly.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 2037,
+            "tts_ms": 2098,
+            "total_ms": 4415
+          }
+        }
+      ],
+      "notes": "Customer reports damaged order, needs replacement",
+      "created_at": "2026-12-31T11:33:25.170284+00:00"
+    },
+    {
+      "call_id": "CALL-2126",
+      "customer_intent": "HUMAN_HANDOFF",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "RESOLVED",
+      "tools_used": [],
+      "handed_off_to_human": false,
+      "language": "en-IN",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Call ended (Ended by User). Intent: HUMAN_HANDOFF.",
+      "id": "call-2126",
+      "callCode": "CALL-2126",
+      "name": "Guest Caller",
+      "status": "Completed",
+      "type": "completed",
+      "durationSec": 61,
+      "timestamp": "Dec 31, 05:02 PM",
+      "isTicking": false,
+      "avatarType": "initials",
+      "aiStatus": "Summary",
+      "sentiment": "Positive",
+      "aiQualityScore": 92,
+      "summary": "Call ended (Ended by User). Intent: HUMAN_HANDOFF.",
+      "toolsUsed": [],
+      "actionItems": [
+        {
+          "id": "CALL-2126-1",
+          "text": "Logged in Call History",
+          "done": true
+        }
+      ],
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?",
+          "latency": null
+        },
+        {
+          "time": "00:11",
+          "speaker": "Customer",
+          "text": "nothing",
+          "latency": null
+        },
+        {
+          "time": "00:11",
+          "speaker": "AI",
+          "text": "Sure, happy to help! How can I assist you with your Aura Skincare order today?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 865,
+            "tts_ms": 1256,
+            "total_ms": 2430
+          }
+        },
+        {
+          "time": "00:20",
+          "speaker": "Customer",
+          "text": "Gift Box.",
+          "latency": null
+        },
+        {
+          "time": "00:20",
+          "speaker": "AI",
+          "text": "Absolutely! Are you looking to add a gift box to a new order, or do you have a question about a gift box from a recent purchase?",
+          "latency": {
+            "stt_ms": 753,
+            "llm_ms": 847,
+            "tts_ms": 1524,
+            "total_ms": 3396
+          }
+        },
+        {
+          "time": "00:42",
+          "speaker": "Customer",
+          "text": "my order is damage i want to return",
+          "latency": null
+        },
+        {
+          "time": "00:42",
+          "speaker": "AI",
+          "text": "I’m sorry to hear that your order arrived damaged. Could you please provide your Order ID and the last 4 digits of the phone number on the account so I can connect you with a specialist?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 956,
+            "tts_ms": 1982,
+            "total_ms": 3212
+          }
+        },
+        {
+          "time": "01:01",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "notes": "Call ended (Ended by User). Intent: HUMAN_HANDOFF.",
+      "created_at": "2026-12-31T11:32:43.855251+00:00"
+    },
+    {
+      "call_id": "CALL-1983",
+      "customer_intent": "ORDER_STATUS",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "RESOLVED",
+      "tools_used": [
+        "get_order_details"
+      ],
+      "handed_off_to_human": false,
+      "language": "en-IN",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Call ended (Ended by User). Intent: ORDER_STATUS.",
+      "id": "call-1983",
+      "callCode": "CALL-1983",
+      "name": "Guest Caller",
+      "status": "Completed",
+      "type": "completed",
+      "durationSec": 246,
+      "timestamp": "Dec 31, 04:58 PM",
+      "isTicking": false,
+      "avatarType": "initials",
+      "aiStatus": "Summary",
+      "sentiment": "Positive",
+      "aiQualityScore": 92,
+      "summary": "Call ended (Ended by User). Intent: ORDER_STATUS.",
+      "toolsUsed": [
+        {
+          "name": "get_order_details",
+          "input": {
+            "order_id": "ORD-123",
+            "phone_last4": "6765"
+          },
+          "output": {
+            "verified": false,
+            "status_code": 403,
+            "error": "VERIFICATION_FAILED",
+            "message": "Order ID and last 4 digits of the phone number do not match our records."
+          },
+          "status": 403,
+          "timestamp": "03:14"
+        }
+      ],
+      "actionItems": [
+        {
+          "id": "CALL-1983-1",
+          "text": "Logged in Call History",
+          "done": true
+        }
+      ],
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?",
+          "latency": null
+        },
+        {
+          "time": "00:22",
+          "speaker": "Customer",
+          "text": "order not delivered",
+          "latency": null
+        },
+        {
+          "time": "00:22",
+          "speaker": "AI",
+          "text": "I’m sorry to hear that. Could you please share your Order ID and the last 4 digits of the phone number on the order?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1219,
+            "tts_ms": 1546,
+            "total_ms": 3686
+          }
+        },
+        {
+          "time": "02:26",
+          "speaker": "Customer",
+          "text": "okay delivered order",
+          "latency": null
+        },
+        {
+          "time": "02:26",
+          "speaker": "AI",
+          "text": "I’m happy to look into that for you. Could you please provide your Order ID and the last 4 digits of the phone number used for the order?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1256,
+            "tts_ms": 1511,
+            "total_ms": 3725
+          }
+        },
+        {
+          "time": "02:45",
+          "speaker": "Customer",
+          "text": "9898 order id 34",
+          "latency": null
+        },
+        {
+          "time": "02:45",
+          "speaker": "AI",
+          "text": "Got it. Could you please give me the full Order ID (e.g., ORD‑123) and confirm the last 4 digits of the phone number on that order?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1108,
+            "tts_ms": 1975,
+            "total_ms": 3363
+          }
+        },
+        {
+          "time": "03:14",
+          "speaker": "Customer",
+          "text": ", ORD‑123 6765",
+          "latency": null
+        },
+        {
+          "time": "03:14",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-123\",\"phone_last4\":\"6765\"}) → 403",
+          "latency": null
+        },
+        {
+          "time": "03:14",
+          "speaker": "AI",
+          "text": "It looks like the details don’t match our records. Could you please double‑check the Order ID and the last 4 digits of the phone number you used for the purchase?Sure, just let me know the correct Order ID and the last 4 digits of the phone number on that order.(Waiting for the customer’s response…)",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1913,
+            "tts_ms": 1948,
+            "total_ms": 4124
+          }
+        },
+        {
+          "time": "03:44",
+          "speaker": "Customer",
+          "text": "issue okay",
+          "latency": null
+        },
+        {
+          "time": "03:44",
+          "speaker": "AI",
+          "text": "I’m here to help. Could you please share the exact Order ID (for example ORD‑123) and the last 4 digits of the phone number you used when placing the order?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 929,
+            "tts_ms": 1942,
+            "total_ms": 3172
+          }
+        },
+        {
+          "time": "04:06",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "notes": "Call ended (Ended by User). Intent: ORDER_STATUS.",
+      "created_at": "2026-12-31T11:28:14.525691+00:00"
+    }
+  ],
+  "settings": {
+    "speed": 1.0,
+    "tone": "Luxury Concierge",
+    "voice": "maya-crisp",
+    "language": "en-IN",
+    "reply_length": "Balanced",
+    "custom_instructions": ""
+  }
+}

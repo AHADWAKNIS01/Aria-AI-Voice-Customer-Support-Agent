@@ -1,0 +1,1306 @@
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import {
+  Phone,
+  Mic,
+  MicOff,
+  Pause,
+  Play,
+  UserCheck,
+  PhoneOff,
+  Volume2,
+  VolumeX,
+  AudioLines,
+  Send,
+  AlertTriangle,
+  ShieldCheck,
+  ShieldAlert,
+  Package,
+  Terminal,
+  RotateCcw,
+  Clock
+} from 'lucide-react';
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+const STEPPER_STAGES = [
+  { id: 'ready', label: 'Ready' },
+  { id: 'greeting', label: 'Greeting' },
+  { id: 'issue', label: 'Issue' },
+  { id: 'verify', label: 'Verify' },
+  { id: 'lookup', label: 'Lookup' },
+  { id: 'response', label: 'Response' },
+  { id: 'action', label: 'Action' },
+  { id: 'saved', label: 'Saved' }
+];
+
+const VAD_START_RMS = 0.032;
+const VAD_BARGE_RMS = 0.055;
+const VAD_BARGE_FRAMES = 3;
+const VAD_END_SILENCE_MS = 1050;
+const VAD_MIN_SPEECH_MS = 320;
+const SILENCE_MS = 8000;
+
+const formatTime = (sec) => {
+  const safe = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
+
+const fillRoundedRect = (ctx, x, y, w, h, r) => {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.fill();
+};
+
+const statusBadge = (status) => {
+  if (status === 'Processing') return 'bg-purple-500/20 border-purple-400/40 text-purple-200';
+  if (status === 'Shipped' || status === 'Out for Delivery') return 'bg-teal-500/20 border-teal-400/40 text-teal-200';
+  if (status === 'Delivered') return 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200';
+  if (status === 'Cancelled') return 'bg-rose-500/20 border-rose-400/40 text-rose-200';
+  return 'bg-white/[0.08] border-white/[0.15] text-[#D1D5DB]';
+};
+
+const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
+
+const mapVoiceSettings = (cfg) => ({
+  speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
+  tone: cfg?.tone || 'Friendly',
+  voice: cfg?.voice || cfg?.voiceId || 'simran_en_customer',
+  language: cfg?.language || 'Auto-detect',
+  reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
+  custom_instructions: cfg?.custom_instructions || cfg?.customInstructions || ''
+});
+
+const inferIntent = (tools, textAll) => {
+  if (tools.some((t) => t.name === 'cancel_order')) return 'CANCEL_ORDER';
+  if (tools.some((t) => t.name === 'transfer_to_human')) return 'HUMAN_HANDOFF';
+  if (tools.some((t) => t.name === 'get_order_details')) return 'ORDER_STATUS';
+  const low = textAll.toLowerCase();
+  if (/cancel|रद्द/.test(low)) return 'CANCEL_ORDER';
+  if (/damage|broken|human|agent|टूटा|खराब/.test(low)) return 'HUMAN_HANDOFF';
+  if (/return|refund|वापस/.test(low)) return 'RETURN_POLICY';
+  if (/order|status|deliver|ship|track|ऑर्डर/.test(low)) return 'ORDER_STATUS';
+  return 'GENERAL_INQUIRY';
+};
+
+const WaveformCanvas = ({ isActive, mode = 'aria' }) => {
+  const canvasRef = useRef(null);
+  const containerRef = useRef(null);
+  const animRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let width = 0;
+    let height = 0;
+    const updateSize = () => {
+      if (!containerRef.current || !canvasRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      width = Math.max(1, rect.width);
+      height = Math.max(1, rect.height);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvasRef.current.width = Math.floor(width * dpr);
+      canvasRef.current.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    updateSize();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateSize) : null;
+    if (ro) ro.observe(container);
+    else window.addEventListener('resize', updateSize);
+
+    const palette =
+      mode === 'customer'
+        ? { c1: '45, 212, 191', c2: '52, 211, 153', c3: '99, 102, 241' }
+        : mode === 'tool'
+        ? { c1: '245, 158, 11', c2: '251, 191, 36', c3: '168, 85, 247' }
+        : { c1: '139, 92, 246', c2: '168, 85, 247', c3: '45, 212, 191' };
+
+    let phase = 0;
+    const draw = () => {
+      if (!canvasRef.current) return;
+      ctx.clearRect(0, 0, width, height);
+      const cy = height / 2;
+      const scale = isActive ? 1.0 : 0.18;
+      if (isActive) phase += mode === 'tool' ? 0.05 : 0.03;
+
+      [
+        { amp: 28, freq: 0.009, speed: 0.9, color: `rgba(${palette.c1}, 0.22)`, blur: 24, lw: 26 },
+        { amp: 20, freq: 0.013, speed: -0.7, color: `rgba(${palette.c3}, 0.14)`, blur: 20, lw: 18 },
+        { amp: 14, freq: 0.018, speed: 1.1, color: 'rgba(255, 255, 255, 0.24)', blur: 10, lw: 3 }
+      ].forEach((layer, idx) => {
+        ctx.save();
+        ctx.beginPath();
+        ctx.strokeStyle = layer.color;
+        ctx.lineWidth = layer.lw;
+        ctx.lineCap = 'round';
+        ctx.shadowColor = `rgba(${palette.c2}, 0.5)`;
+        ctx.shadowBlur = layer.blur;
+        for (let i = 0; i <= 84; i++) {
+          const t = i / 84;
+          const x = t * width;
+          const env = 0.4 + 0.6 * Math.sin(t * Math.PI);
+          const yOff =
+            Math.sin(x * layer.freq + phase * layer.speed + idx * 1.4) * layer.amp * env * scale +
+            Math.cos(x * layer.freq * 1.7 - phase * 0.6) * (layer.amp * 0.35) * env * scale;
+          if (i === 0) ctx.moveTo(x, cy + yOff);
+          else ctx.lineTo(x, cy + yOff);
+        }
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      const barCount = 53;
+      const spanW = Math.min(width * 0.82, 460);
+      const spacing = spanW / barCount;
+      const barW = Math.max(2, Math.min(3.4, spacing * 0.5));
+      const startX = (width - spanW) / 2;
+
+      for (let i = 0; i < barCount; i++) {
+        const norm = (i - (barCount - 1) / 2) / ((barCount - 1) / 2);
+        const dist = Math.abs(norm);
+        const gaussian = Math.exp(-Math.pow(dist * 2.4, 2));
+        const harm = 0.52 + 0.48 * ((Math.sin(phase * 2.5 + i * 0.4) + Math.cos(phase * 1.9 - i * 0.25)) * 0.5);
+        const barH = Math.max(3, height * 0.72 * gaussian * (0.42 + 0.58 * harm) * Math.max(0.2, scale));
+        const x = startX + i * spacing;
+        const y = cy - barH / 2;
+        const grad = ctx.createLinearGradient(x, y, x, y + barH);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
+        grad.addColorStop(0.45, `rgba(${palette.c2}, 0.95)`);
+        grad.addColorStop(1, `rgba(${palette.c3}, 0.8)`);
+        ctx.save();
+        ctx.fillStyle = grad;
+        ctx.shadowColor = `rgba(${palette.c2}, 0.7)`;
+        ctx.shadowBlur = dist < 0.45 ? 12 : 4;
+        fillRoundedRect(ctx, x - barW / 2, y, barW, barH, barW / 2);
+        ctx.restore();
+      }
+      animRef.current = requestAnimationFrame(draw);
+    };
+    animRef.current = requestAnimationFrame(draw);
+
+    return () => {
+      if (animRef.current) cancelAnimationFrame(animRef.current);
+      if (ro) ro.disconnect();
+      else window.removeEventListener('resize', updateSize);
+    };
+  }, [isActive, mode]);
+
+  return (
+    <div ref={containerRef} className="w-full h-32 sm:h-36 relative select-none">
+      <canvas ref={canvasRef} className="w-full h-full block" />
+    </div>
+  );
+};
+
+export default function VoiceAssistantView({
+  orders,
+  setOrders,
+  onSaveCall,
+  onNotify,
+  autoStartSignal,
+  onClearAutoStart,
+  initialCallContext,
+  onClearInitialContext,
+  aiConfig
+}) {
+  const [callPhase, setCallPhase] = useState('idle');
+  const [voiceStatus, setVoiceStatus] = useState('Idle'); // Idle | Listening | Thinking | Speaking
+  const [callId, setCallId] = useState(null);
+  const [callDurationSec, setCallDurationSec] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isOnHold, setIsOnHold] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [micStatus, setMicStatus] = useState('Mic Ready');
+  const [errorBanner, setErrorBanner] = useState(null);
+  const [inputText, setInputText] = useState('');
+  const [waveformMode, setWaveformMode] = useState('aria');
+  const [customerIntent, setCustomerIntent] = useState('—');
+  const [verifiedOrder, setVerifiedOrder] = useState(null);
+  const [handoffCard, setHandoffCard] = useState(null);
+  const [transcript, setTranscript] = useState([]);
+  const [toolTrace, setToolTrace] = useState([]);
+  const [lastLatency, setLastLatency] = useState(null);
+  const [copiedId, setCopiedId] = useState(null);
+  const [resettingDemo, setResettingDemo] = useState(false);
+
+  const callActive = !['idle', 'ended', 'transferred', 'saved'].includes(callPhase);
+
+  // Mutable refs for live Web Audio VAD + barge-in + async turn loop
+  const callActiveRef = useRef(false);
+  const isMutedRef = useRef(false);
+  const isOnHoldRef = useRef(false);
+  const ttsEnabledRef = useRef(true);
+  const voiceStatusRef = useRef('Idle');
+  const aiConfigRef = useRef(aiConfig);
+  const transcriptRef = useRef([]);
+  const toolTraceRef = useRef([]);
+  const verifiedOrderRef = useRef(null);
+  const handoffRef = useRef(null);
+  const callIdRef = useRef(null);
+  const callDurationRef = useRef(0);
+
+  const streamRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const analyserRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const vadTimerRef = useRef(null);
+  const isRecordingSpeechRef = useRef(false);
+  const speechStartedAtRef = useRef(0);
+  const lastLoudAtRef = useRef(0);
+  const bargeFramesRef = useRef(0);
+  const silenceStageRef = useRef(0); // 0 = active, 1 = checked in once
+  const silenceDeadlineRef = useRef(0);
+
+  const playbackRef = useRef(null);
+  const abortRef = useRef(null);
+  const transcriptEndRef = useRef(null);
+  const discardRecordingRef = useRef(false);
+  const initialPromptSentRef = useRef(false);
+  const callPhaseRef = useRef('idle');
+
+  useEffect(() => { callActiveRef.current = callActive; }, [callActive]);
+  useEffect(() => { callPhaseRef.current = callPhase; }, [callPhase]);
+  useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  useEffect(() => { isOnHoldRef.current = isOnHold; }, [isOnHold]);
+  useEffect(() => { ttsEnabledRef.current = ttsEnabled; }, [ttsEnabled]);
+  useEffect(() => { voiceStatusRef.current = voiceStatus; }, [voiceStatus]);
+  useEffect(() => { aiConfigRef.current = aiConfig; }, [aiConfig]);
+  useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
+  useEffect(() => { toolTraceRef.current = toolTrace; }, [toolTrace]);
+  useEffect(() => { verifiedOrderRef.current = verifiedOrder; }, [verifiedOrder]);
+  useEffect(() => { handoffRef.current = handoffCard; }, [handoffCard]);
+  useEffect(() => { callIdRef.current = callId; }, [callId]);
+  useEffect(() => { callDurationRef.current = callDurationSec; }, [callDurationSec]);
+
+  useEffect(() => {
+    transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [transcript]);
+
+  // Sync live orders from backend (zero-login evaluator persistence)
+  const refreshOrders = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/orders`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data) && data.length) setOrders(data);
+      }
+    } catch {
+      // Backend might be starting; keep existing UI orders
+    }
+  }, [setOrders]);
+
+  useEffect(() => {
+    refreshOrders();
+  }, [refreshOrders]);
+
+  useEffect(() => {
+    if (!callActive || isOnHold) return undefined;
+    const t = setInterval(() => setCallDurationSec((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [callActive, isOnHold]);
+
+  const stopPlayback = useCallback(() => {
+    if (playbackRef.current) {
+      try {
+        playbackRef.current.pause();
+        playbackRef.current.currentTime = 0;
+        if (playbackRef.current.src?.startsWith('blob:')) URL.revokeObjectURL(playbackRef.current.src);
+      } catch {}
+      playbackRef.current = null;
+    }
+  }, []);
+
+  const stopAudioPipeline = useCallback(() => {
+    if (vadTimerRef.current) {
+      clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    if (abortRef.current) {
+      try { abortRef.current.abort(); } catch {}
+      abortRef.current = null;
+    }
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try { mediaRecorderRef.current.stop(); } catch {}
+    }
+    mediaRecorderRef.current = null;
+    isRecordingSpeechRef.current = false;
+    stopPlayback();
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      try { audioCtxRef.current.close(); } catch {}
+      audioCtxRef.current = null;
+    }
+    analyserRef.current = null;
+  }, [stopPlayback]);
+
+  useEffect(() => () => stopAudioPipeline(), [stopAudioPipeline]);
+
+  const resetSilenceClock = useCallback((resetStage = true) => {
+    if (resetStage) silenceStageRef.current = 0;
+    silenceDeadlineRef.current = Date.now() + SILENCE_MS;
+  }, []);
+
+  const setStatus = useCallback((status) => {
+    voiceStatusRef.current = status;
+    setVoiceStatus(status);
+    if (status === 'Listening') setWaveformMode('customer');
+    else if (status === 'Thinking') setWaveformMode('tool');
+    else setWaveformMode('aria');
+  }, []);
+
+  const playBase64Audio = useCallback((base64, onDone) => {
+    stopPlayback();
+    if (!ttsEnabledRef.current || !base64) {
+      onDone?.();
+      return;
+    }
+    try {
+      const byteChars = atob(base64);
+      const bytes = new Uint8Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'audio/wav' });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      playbackRef.current = audio;
+      setStatus('Speaking');
+
+      const finish = () => {
+        if (playbackRef.current === audio) playbackRef.current = null;
+        URL.revokeObjectURL(url);
+        onDone?.();
+      };
+      audio.onended = finish;
+      audio.onerror = () => {
+        setErrorBanner('Audio playback failed in browser.');
+        finish();
+      };
+      audio.play().catch(() => {
+        setErrorBanner('Audio autoplay blocked — click anywhere in the page to enable audio.');
+        finish();
+      });
+    } catch {
+      onDone?.();
+    }
+  }, [stopPlayback, setStatus]);
+
+  const speakViaPreview = useCallback(async (text, onDone) => {
+    if (!ttsEnabledRef.current) {
+      onDone?.();
+      return;
+    }
+    const cfg = mapVoiceSettings(aiConfigRef.current);
+    try {
+      const res = await fetch(`${API_BASE}/api/tts/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          speaker: cfg.voice,
+          speed: cfg.speed,
+          language: cfg.language
+        })
+      });
+      if (!res.ok) throw new Error(`TTS ${res.status}`);
+      const data = await res.json();
+      if (data.audio_base64 && callActiveRef.current) {
+        playBase64Audio(data.audio_base64, onDone);
+      } else {
+        onDone?.();
+      }
+    } catch (err) {
+      setErrorBanner(`Voice provider error: ${err.message}. Check backend/.env keys.`);
+      onDone?.();
+    }
+  }, [playBase64Audio]);
+
+  const finalizeCall = useCallback(async ({ disposition, handoff = null, transcriptOverride = null }) => {
+    stopAudioPipeline();
+    setCallPhase(handoff ? 'transferred' : 'saved');
+    setStatus('Idle');
+
+    const finalTranscript = transcriptOverride ?? transcriptRef.current;
+    const finalTools = toolTraceRef.current;
+    const finalOrder = verifiedOrderRef.current;
+    const cfg = mapVoiceSettings(aiConfigRef.current);
+    const allText = finalTranscript.map((m) => m.text).join(' ');
+    const code = callIdRef.current || `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
+    const now = new Date();
+    const timestamp = `${now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
+
+    const intentCode = inferIntent(finalTools, allText);
+    const resolutionStatus = handoff
+      ? 'HANDED_OFF'
+      : disposition === 'Cancelled Order' || finalTools.some((t) => t.name === 'cancel_order' && t.status === 200) || finalOrder
+      ? 'RESOLVED'
+      : disposition === 'Silence Timeout'
+      ? 'UNRESOLVED'
+      : 'RESOLVED';
+
+    const summary = handoff
+      ? handoff.summary
+      : finalTools.some((t) => t.name === 'cancel_order' && t.status === 200)
+      ? `Customer asked to cancel ${finalOrder?.order_id || 'order'}. Order was in Processing, so it was cancelled.`
+      : finalOrder
+      ? `Verified ${finalOrder.customer_name} (${finalOrder.order_id}). Status: ${finalOrder.status}.`
+      : `Call ended (${disposition}). Intent: ${intentCode}.`;
+
+    const toolNames = [...new Set(finalTools.map((t) => t.name))];
+
+    // Structured schema matching Datastraw spec + existing UI display fields
+    const record = {
+      call_id: code,
+      customer_intent: intentCode,
+      order_id: finalOrder?.order_id || handoff?.order_id || null,
+      customer_verified: Boolean(finalOrder),
+      resolution_status: resolutionStatus,
+      tools_used: toolNames,
+      handed_off_to_human: Boolean(handoff),
+      language: cfg.language,
+      customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
+      voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
+      call_summary: summary,
+      // Existing UI compatibility fields
+      id: code.toLowerCase(),
+      callCode: code,
+      name: finalOrder?.customer_name || handoff?.customer || 'Guest Caller',
+      status: handoff ? 'Escalated' : 'Completed',
+      type: 'completed',
+      durationSec: Math.max(callDurationRef.current, 1),
+      timestamp,
+      isTicking: false,
+      avatarType: 'initials',
+      aiStatus: handoff ? 'Flagged' : 'Summary',
+      sentiment: handoff ? 'Review' : 'Positive',
+      aiQualityScore: handoff ? 80 : 92,
+      summary,
+      toolsUsed: finalTools,
+      actionItems: handoff
+        ? [{ id: `${code}-1`, text: `Follow up: ${handoff.reason}`, done: false }]
+        : [{ id: `${code}-1`, text: 'Logged in Call History', done: true }],
+      transcript: finalTranscript.map((m) => ({
+        time: m.time,
+        speaker: m.speaker === 'ARIA' ? 'AI' : m.speaker,
+        text: m.text,
+        latency: m.latency || null
+      })),
+      notes: summary
+    };
+
+    try {
+      await fetch(`${API_BASE}/api/calls`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record)
+      });
+    } catch {
+      // Still persist locally via onSaveCall
+    }
+    onSaveCall(record);
+    onClearInitialContext?.();
+  }, [onSaveCall, onClearInitialContext, setStatus, stopAudioPipeline]);
+
+  const sendTurn = useCallback(async ({ audioBlob = null, textOverride = null }) => {
+    if (!callActiveRef.current) return;
+    if (abortRef.current) {
+      try { abortRef.current.abort(); } catch {}
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    resetSilenceClock(true);
+    setErrorBanner(null);
+    setStatus('Thinking');
+
+    const form = new FormData();
+    form.append('call_id', callIdRef.current || 'CALL-LIVE');
+    form.append('history', JSON.stringify(transcriptRef.current));
+    form.append('voice_settings', JSON.stringify(mapVoiceSettings(aiConfigRef.current)));
+    if (textOverride) {
+      form.append('text_override', textOverride);
+    } else if (audioBlob) {
+      form.append('audio', audioBlob, 'utterance.webm');
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/api/voice/turn`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.detail || `Backend returned ${res.status}`);
+      }
+      const data = await res.json();
+      if (!callActiveRef.current || controller.signal.aborted) return;
+
+      if (!data.user_text && !data.reply_text) {
+        setStatus('Listening');
+        resetSilenceClock(false);
+        return;
+      }
+
+      const tLabel = formatTime(callDurationRef.current);
+      const added = [];
+      if (data.user_text) {
+        added.push({ time: tLabel, speaker: 'Customer', text: data.user_text });
+        if (callPhaseRef.current === 'greeting') {
+          setCallPhase('issue');
+          callPhaseRef.current = 'issue';
+        }
+      }
+
+      const incomingTools = Array.isArray(data.tools_used) ? data.tools_used : [];
+      if (incomingTools.length) {
+        const enriched = incomingTools.map((t) => ({ ...t, timestamp: tLabel }));
+        setToolTrace((prev) => [...prev, ...enriched]);
+        enriched.forEach((t) => {
+          added.push({
+            time: tLabel,
+            speaker: 'Tool',
+            text: `${t.name}(${JSON.stringify(t.input || {})}) → ${t.status || 200}`
+          });
+          if (t.name === 'get_order_details' && t.output?.verified && t.output?.order) {
+            setVerifiedOrder(t.output.order);
+            setCallPhase('response');
+          }
+          if (t.name === 'cancel_order' && t.output?.cancelled && t.output?.order) {
+            setVerifiedOrder(t.output.order);
+            setCallPhase('action_done');
+          }
+        });
+        setCustomerIntent(inferIntent([...toolTraceRef.current, ...enriched], data.user_text || ''));
+      }
+
+      if (Array.isArray(data.order_updates) && data.order_updates.length) {
+        setOrders((prev) =>
+          prev.map((o) => {
+            const hit = data.order_updates.find((u) => u.order_id === o.order_id);
+            return hit ? { ...o, ...hit } : o;
+          })
+        );
+      }
+
+      if (data.latency) setLastLatency(data.latency);
+
+      if (data.reply_text) {
+        added.push({
+          time: tLabel,
+          speaker: 'ARIA',
+          text: data.reply_text,
+          latency: data.latency || null
+        });
+      }
+
+      setTranscript((prev) => [...prev, ...added]);
+
+      if (data.handoff_card) {
+        setHandoffCard(data.handoff_card);
+        handoffRef.current = data.handoff_card;
+      }
+
+      playBase64Audio(data.audio_base64, () => {
+        if (!callActiveRef.current) return;
+        if (data.end_call && data.handoff_card) {
+          finalizeCall({ disposition: 'Transferred to Human', handoff: data.handoff_card });
+        } else {
+          setStatus('Listening');
+          resetSilenceClock(true);
+        }
+      });
+    } catch (err) {
+      if (err?.name === 'AbortError') return;
+      setErrorBanner(`Voice turn failed: ${err.message}`);
+      setStatus('Listening');
+      resetSilenceClock(false);
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+    }
+  }, [finalizeCall, playBase64Audio, resetSilenceClock, setOrders, setStatus]);
+
+  const startUtteranceRecording = useCallback(() => {
+    const stream = streamRef.current;
+    if (!stream || isRecordingSpeechRef.current) return;
+    try {
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      rec.onstop = () => {
+        const discarded = discardRecordingRef.current;
+        discardRecordingRef.current = false;
+        const baseMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+        const blob = new Blob(chunksRef.current, { type: baseMime });
+        chunksRef.current = [];
+        const dur = Date.now() - speechStartedAtRef.current;
+        if (!discarded && callActiveRef.current && blob.size > 1500 && dur >= VAD_MIN_SPEECH_MS) {
+          sendTurn({ audioBlob: blob });
+        } else if (callActiveRef.current && voiceStatusRef.current === 'Listening') {
+          resetSilenceClock(false);
+        }
+      };
+      mediaRecorderRef.current = rec;
+      isRecordingSpeechRef.current = true;
+      speechStartedAtRef.current = Date.now();
+      lastLoudAtRef.current = Date.now();
+      rec.start();
+      setWaveformMode('customer');
+    } catch (err) {
+      setErrorBanner(`Mic recorder error: ${err.message}`);
+    }
+  }, [resetSilenceClock, sendTurn]);
+
+  const stopUtteranceRecording = useCallback((discard = false) => {
+    if (!isRecordingSpeechRef.current) return;
+    isRecordingSpeechRef.current = false;
+    if (discard) discardRecordingRef.current = true;
+    const rec = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (rec && rec.state !== 'inactive') {
+      try { rec.stop(); } catch {}
+    }
+  }, []);
+
+  const triggerBargeIn = useCallback(() => {
+    stopPlayback();
+    if (abortRef.current) {
+      try { abortRef.current.abort(); } catch {}
+      abortRef.current = null;
+    }
+    setStatus('Listening');
+    resetSilenceClock(true);
+    startUtteranceRecording();
+  }, [resetSilenceClock, setStatus, startUtteranceRecording, stopPlayback]);
+
+  const startVadLoop = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicStatus('Unavailable');
+      setErrorBanner('Microphone API unavailable in this browser. You can still type below.');
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      streamRef.current = stream;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      src.connect(analyser);
+      analyserRef.current = analyser;
+      const samples = new Uint8Array(analyser.fftSize);
+      setMicStatus('Mic Ready');
+
+      vadTimerRef.current = setInterval(() => {
+        if (!callActiveRef.current || isOnHoldRef.current || isMutedRef.current) return;
+        analyser.getByteTimeDomainData(samples);
+        let sumSq = 0;
+        for (let i = 0; i < samples.length; i++) {
+          const v = (samples[i] - 128) / 128;
+          sumSq += v * v;
+        }
+        const rms = Math.sqrt(sumSq / samples.length);
+
+        // Barge-in when Aria is speaking
+        if (voiceStatusRef.current === 'Speaking') {
+          if (rms > VAD_BARGE_RMS) {
+            bargeFramesRef.current += 1;
+            if (bargeFramesRef.current >= VAD_BARGE_FRAMES) {
+              bargeFramesRef.current = 0;
+              triggerBargeIn();
+            }
+          } else {
+            bargeFramesRef.current = 0;
+          }
+          return;
+        }
+        bargeFramesRef.current = 0;
+
+        if (voiceStatusRef.current !== 'Listening') return;
+
+        // Detect utterance start/end ignoring light background noise
+        if (rms > VAD_START_RMS) {
+          lastLoudAtRef.current = Date.now();
+          silenceDeadlineRef.current = Date.now() + SILENCE_MS;
+          if (!isRecordingSpeechRef.current) startUtteranceRecording();
+        } else if (isRecordingSpeechRef.current && Date.now() - lastLoudAtRef.current > VAD_END_SILENCE_MS) {
+          stopUtteranceRecording();
+        } else if (!isRecordingSpeechRef.current && silenceDeadlineRef.current && Date.now() >= silenceDeadlineRef.current) {
+          // Silence handling: 8s check-in once -> 8s polite goodbye + end call
+          if (silenceStageRef.current === 0) {
+            silenceStageRef.current = 1;
+            silenceDeadlineRef.current = Date.now() + SILENCE_MS;
+            const checkIn = 'Are you still there? क्या आप अभी भी line पर हैं?';
+            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: checkIn }]);
+            speakViaPreview(checkIn, () => {
+              if (callActiveRef.current) {
+                setStatus('Listening');
+                silenceDeadlineRef.current = Date.now() + SILENCE_MS;
+              }
+            });
+          } else {
+            const bye = 'I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!';
+            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: bye }]);
+            speakViaPreview(bye, () => finalizeCall({ disposition: 'Silence Timeout' }));
+          }
+        }
+      }, 50);
+      return true;
+    } catch (err) {
+      setMicStatus('Permission Denied');
+      setErrorBanner(`Microphone blocked or unavailable (${err.message}). Allow mic access or type below.`);
+      return false;
+    }
+  }, [finalizeCall, speakViaPreview, startUtteranceRecording, stopUtteranceRecording, triggerBargeIn, setStatus]);
+
+  const handleStartCall = useCallback(async (initialTopic, initialPrompt = null) => {
+    stopAudioPipeline();
+    const newCallId = `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
+    setCallId(newCallId);
+    callIdRef.current = newCallId;
+    setCallDurationSec(0);
+    setIsMuted(false);
+    setIsOnHold(false);
+    setErrorBanner(null);
+    setCustomerIntent(initialTopic || '—');
+    setVerifiedOrder(null);
+    setHandoffCard(null);
+    setToolTrace([]);
+    setLastLatency(null);
+    setInputText('');
+    initialPromptSentRef.current = false;
+    setCallPhase('greeting');
+    callPhaseRef.current = 'greeting';
+    callActiveRef.current = true;
+    setStatus('Speaking');
+
+    const greeting = initialTopic
+      ? `Hello! Welcome to Aura Skincare. I'm Aria. I see you're asking about ${initialTopic.toLowerCase()} — please share your order ID and last four digits of your phone number.`
+      : 'Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?';
+
+    const initialLine = [{ time: '00:00', speaker: 'ARIA', text: greeting }];
+    transcriptRef.current = initialLine;
+    setTranscript(initialLine);
+    await startVadLoop();
+    if (initialPrompt && !initialPromptSentRef.current) {
+      initialPromptSentRef.current = true;
+      setInputText(initialPrompt);
+      speakViaPreview(greeting, () => {
+        if (callActiveRef.current) {
+          setInputText('');
+          sendTurn({ textOverride: initialPrompt });
+        }
+      });
+      return;
+    }
+    speakViaPreview(greeting, () => {
+      if (callActiveRef.current) {
+        setStatus('Listening');
+        resetSilenceClock(true);
+      }
+    });
+  }, [resetSilenceClock, sendTurn, setStatus, speakViaPreview, startVadLoop, stopAudioPipeline]);
+
+  useEffect(() => {
+    if (!autoStartSignal) return;
+    handleStartCall(autoStartSignal.topic, autoStartSignal.prompt || null);
+    onClearAutoStart?.();
+  }, [autoStartSignal, handleStartCall, onClearAutoStart]);
+
+  const handleTestMic = async () => {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Browser mic API unavailable');
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((tr) => tr.stop());
+      setMicStatus('Mic Ready');
+      setErrorBanner(null);
+      onNotify?.('Microphone verified and ready.');
+    } catch (err) {
+      setMicStatus('Permission Denied');
+      setErrorBanner(`Microphone blocked (${err.message}). Allow microphone permission in Chrome.`);
+    }
+  };
+
+  const handleResetDemoData = async () => {
+    setResettingDemo(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
+      if (!res.ok) throw new Error(`Reset failed (${res.status})`);
+      const data = await res.json();
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      setVerifiedOrder(null);
+      setErrorBanner(null);
+      onNotify?.('Demo orders reset to ORD-101 – ORD-106.');
+    } catch (err) {
+      setErrorBanner(`Reset demo data failed: ${err.message}`);
+    } finally {
+      setResettingDemo(false);
+    }
+  };
+
+  const handleEndCall = () => {
+    if (!callActive) return;
+    const bye = 'Thank you for calling Aura Skincare! Have a wonderful day.';
+    const nextTranscript = [
+      ...transcriptRef.current,
+      { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: bye }
+    ];
+    transcriptRef.current = nextTranscript;
+    setTranscript(nextTranscript);
+    finalizeCall({
+      disposition: 'Ended by User',
+      handoff: handoffRef.current,
+      transcriptOverride: nextTranscript
+    });
+  };
+
+  const handleManualHandoff = async () => {
+    if (!callActive) return;
+    const reqText = 'Please connect me to a human support agent right now.';
+    const fallbackCard = {
+      customer: verifiedOrderRef.current?.customer_name || 'Guest Caller',
+      order_id: verifiedOrderRef.current?.order_id || 'N/A',
+      reason: 'Customer requested human agent',
+      summary: 'Manual escalation triggered from Voice Assistant controls.'
+    };
+    try {
+      await sendTurn({ textOverride: reqText });
+    } catch {}
+    if (callActiveRef.current && !handoffRef.current) {
+      setHandoffCard(fallbackCard);
+      handoffRef.current = fallbackCard;
+      const tLabel = formatTime(callDurationRef.current);
+      const nextTranscript = [
+        ...transcriptRef.current,
+        { time: tLabel, speaker: 'ARIA', text: 'Connecting you to a human specialist now with your call details.' }
+      ];
+      transcriptRef.current = nextTranscript;
+      setTranscript(nextTranscript);
+      await finalizeCall({
+        disposition: 'Transferred to Human',
+        handoff: fallbackCard,
+        transcriptOverride: nextTranscript
+      });
+    }
+  };
+
+  const handleToggleMute = () => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      isMutedRef.current = next;
+      setMicStatus(next ? 'Muted' : 'Mic Ready');
+      if (streamRef.current) {
+        streamRef.current.getAudioTracks().forEach((tr) => { tr.enabled = !next && !isOnHoldRef.current; });
+      }
+      if (next) {
+        stopUtteranceRecording(true);
+        if (voiceStatusRef.current === 'Listening') setStatus('Idle');
+      } else if (!isOnHoldRef.current && callActiveRef.current && voiceStatusRef.current === 'Idle') {
+        setStatus('Listening');
+        resetSilenceClock(true);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleHold = () => {
+    setIsOnHold((prev) => {
+      const next = !prev;
+      isOnHoldRef.current = next;
+      if (streamRef.current) {
+        streamRef.current.getAudioTracks().forEach((tr) => { tr.enabled = !next && !isMutedRef.current; });
+      }
+      if (next) {
+        stopPlayback();
+        stopUtteranceRecording(true);
+        setStatus('Idle');
+      } else if (callActiveRef.current && !isMutedRef.current) {
+        setStatus('Listening');
+        resetSilenceClock(true);
+      }
+      return next;
+    });
+  };
+
+  const handleSend = (raw) => {
+    const text = (raw || inputText).trim();
+    if (!text || !callActive) return;
+    setInputText('');
+    stopPlayback();
+    sendTurn({ textOverride: text });
+  };
+
+  const handleCopy = (val, id) => {
+    try { navigator.clipboard?.writeText(val); } catch {}
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1400);
+  };
+
+  const stepIdx = useMemo(() => {
+    const map = { idle: 0, greeting: 1, issue: 2, verify: 3, lookup: 4, response: 5, confirm_cancel: 6, action_done: 6, ended: 7, transferred: 7, saved: 7 };
+    return map[callPhase] ?? 0;
+  }, [callPhase]);
+
+  const statusPillClass =
+    voiceStatus === 'Listening'
+      ? 'bg-teal-500/20 border-teal-400/50 text-teal-200'
+      : voiceStatus === 'Thinking'
+      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+      : voiceStatus === 'Speaking'
+      ? 'bg-purple-500/25 border-purple-400/50 text-purple-200'
+      : 'bg-white/[0.06] border-white/[0.12] text-[#9CA3AF]';
+
+  return (
+    <div className="flex-1 flex flex-col gap-3 min-h-0">
+      {/* 8-Stage Call Flow Stepper */}
+      <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl px-4 py-2.5 overflow-x-auto shrink-0">
+        <div className="flex items-center justify-between min-w-[600px] gap-2">
+          {STEPPER_STAGES.map((stage, idx) => {
+            const done = idx < stepIdx;
+            const current = idx === stepIdx;
+            return (
+              <React.Fragment key={stage.id}>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold border ${done ? 'bg-teal-500/20 border-teal-400/50 text-teal-200' : current ? 'bg-purple-500/35 border-purple-400 text-white shadow-[0_0_12px_rgba(168,85,247,0.5)]' : 'bg-[#101217] border-white/[0.1] text-[#6B7280]'}`}>
+                    {done ? '✓' : idx + 1}
+                  </span>
+                  <span className={`text-[11px] font-medium ${current ? 'text-[#F3F4F6]' : done ? 'text-[#5EEAD4]' : 'text-[#6B7280]'}`}>{stage.label}</span>
+                </div>
+                {idx < STEPPER_STAGES.length - 1 && (
+                  <div className={`flex-1 h-px min-w-[16px] ${done ? 'bg-teal-400/50' : 'bg-white/[0.08]'}`} />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+
+      {initialCallContext?.topic && (
+        <div className="bg-purple-500/12 border border-purple-400/35 text-purple-200 rounded-xl px-4 py-2 text-[12px] flex items-center justify-between gap-2 shrink-0">
+          <span>
+            Active Topic: <strong>{initialCallContext.topic}</strong>
+            {initialCallContext.prompt ? ` — "${initialCallContext.prompt}"` : ''}
+          </span>
+          {onClearInitialContext && (
+            <button type="button" onClick={onClearInitialContext} className="text-[11px] underline cursor-pointer">Clear</button>
+          )}
+        </div>
+      )}
+
+      {errorBanner && (
+        <div className="bg-rose-500/15 border border-rose-400/40 text-rose-200 rounded-xl px-4 py-2.5 text-[12.5px] flex items-center justify-between gap-3 shrink-0">
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            {errorBanner}
+          </span>
+          <button type="button" onClick={() => setErrorBanner(null)} className="text-[11px] underline shrink-0 cursor-pointer">Dismiss</button>
+        </div>
+      )}
+
+      {/* Main 2-Column Voice Stage + Context */}
+      <div className="flex-1 flex flex-col xl:flex-row gap-3 min-h-0">
+        <main className="flex-1 bg-[#15171E] border border-white/[0.08] aura-card-surface rounded-xl flex flex-col overflow-hidden min-h-[450px] relative">
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(147,51,234,0.08)_0%,transparent_70%)]" />
+
+          {!callActive ? (
+            <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-y-auto relative z-10">
+              <div className="w-16 h-16 rounded-2xl bg-[#1A1C24] border border-purple-500/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.28)] mb-4">
+                <img src="/aria-logo.png" alt="ARIA" className="w-10 h-10 object-contain" />
+              </div>
+              <h2 className="text-[22px] sm:text-[26px] font-semibold text-[#F3F4F6] text-center">ARIA Voice Assistant</h2>
+              <p className="text-[13px] text-[#9CA3AF] text-center max-w-md mt-1">
+                Hands-free EN / HI / Hinglish call powered by Sarvam AI & Groq with live barge-in, policy guardrails, and real tool calls.
+              </p>
+
+              <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
+                <button
+                  type="button"
+                  onClick={() => handleStartCall()}
+                  className="px-7 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 text-white text-[14px] font-medium flex items-center gap-2 shadow-[0_0_24px_rgba(168,85,247,0.4)] cursor-pointer"
+                >
+                  <Phone className="w-4 h-4" />
+                  <span>{callPhase === 'idle' ? 'Start Call' : 'Start New Call'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestMic}
+                  className="px-4 py-3 rounded-full bg-[#1A1C24] hover:bg-[#232632] border border-white/[0.1] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-2 cursor-pointer"
+                >
+                  <Mic className={`w-4 h-4 ${micStatus === 'Permission Denied' ? 'text-rose-400' : 'text-[#5EEAD4]'}`} />
+                  <span>{micStatus}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetDemoData}
+                  disabled={resettingDemo}
+                  className="px-4 py-3 rounded-full bg-[#1A1C24] hover:bg-[#232632] border border-white/[0.1] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4 text-[#C084FC]" />
+                  <span>{resettingDemo ? 'Resetting...' : 'Reset demo data'}</span>
+                </button>
+              </div>
+
+              <div className="w-full max-w-3xl mt-6">
+                <div className="flex items-center justify-between mb-2 px-1 text-[11px]">
+                  <span className="font-semibold uppercase tracking-wider text-[#9CA3AF]">Sample Orders (Click to copy)</span>
+                  <span className="text-[#5EEAD4]">ID · Last 4 phone digits</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {orders.map((ord) => (
+                    <button
+                      key={ord.order_id}
+                      type="button"
+                      onClick={() => handleCopy(`${ord.order_id} ${ord.phone_last4}`, ord.order_id)}
+                      className="bg-[#1A1C24] hover:bg-[#212430] border border-white/[0.08] hover:border-purple-500/40 aura-card-surface rounded-xl p-3 text-left flex flex-col gap-1 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[12.5px] font-semibold text-[#F3F4F6] tabular-nums">
+                          {ord.order_id} · <span className="text-[#5EEAD4]">{ord.phone_last4}</span>
+                        </span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusBadge(ord.status)}`}>{ord.status}</span>
+                      </div>
+                      <div className="text-[12px] text-[#D1D5DB]">{ord.customer_name}</div>
+                      <div className="text-[11px] text-[#9CA3AF] truncate">{ord.items}</div>
+                      <div className="flex justify-between text-[10.5px] text-[#9CA3AF] pt-0.5">
+                        <span className="tabular-nums">{formatINR(ord.total)} · {ord.payment_type || 'Prepaid'} · {ord.est_delivery}</span>
+                        <span className={ord.status === 'Processing' ? 'text-emerald-300' : 'text-amber-300'}>
+                          {copiedId === ord.order_id ? 'Copied!' : ord.status === 'Processing' ? 'Cancel Eligible' : 'No Cancel'}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {handoffCard && (
+                <div className="w-full max-w-3xl mt-4 bg-amber-500/10 border border-amber-400/35 rounded-xl p-4 text-[12.5px] text-amber-100">
+                  <div className="flex items-center gap-2 font-semibold text-amber-200 mb-1.5">
+                    <UserCheck className="w-4 h-4" />
+                    Human Handoff Ticket
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[12px]">
+                    <div><span className="text-amber-300/80">Customer:</span> {handoffCard.customer}</div>
+                    <div><span className="text-amber-300/80">Order:</span> {handoffCard.order_id}</div>
+                    <div><span className="text-amber-300/80">Reason:</span> {handoffCard.reason}</div>
+                  </div>
+                  <p className="mt-1.5 text-[12px] text-amber-100/90">{handoffCard.summary}</p>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 flex flex-col min-h-0 relative z-10">
+              <div className="px-4 pt-2 pb-1 border-b border-white/[0.07] shrink-0">
+                <WaveformCanvas isActive={callActive && !isOnHold} mode={waveformMode} />
+                <div className="flex items-center justify-between text-[11px] text-[#9CA3AF] pb-1.5 gap-2">
+                  <span className="flex items-center gap-2">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusPillClass}`}>
+                      {isOnHold ? 'On Hold' : voiceStatus}
+                    </span>
+                    <span className="hidden sm:inline flex items-center gap-1">
+                      <AudioLines className="w-3.5 h-3.5 text-[#C084FC] inline mr-1" />
+                      Hands-free VAD active
+                    </span>
+                  </span>
+                  <span className="flex items-center gap-3 tabular-nums">
+                    {lastLatency && (
+                      <span className="text-[#5EEAD4] flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        {lastLatency.total_ms}ms
+                      </span>
+                    )}
+                    <span>Duration: {formatTime(callDurationSec)}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5 min-h-0">
+                {transcript.map((msg, idx) => (
+                  <div key={idx} className={`flex text-[13px] ${msg.speaker === 'Customer' ? 'justify-end' : 'justify-start'}`}>
+                    {msg.speaker === 'Tool' ? (
+                      <div className="w-full rounded-xl px-3 py-2 bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[11.5px] font-mono flex items-center gap-2">
+                        <Terminal className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{msg.text}</span>
+                        <span className="ml-auto text-[10px] opacity-70 tabular-nums shrink-0">{msg.time}</span>
+                      </div>
+                    ) : (
+                      <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 border ${msg.speaker === 'ARIA' ? 'bg-purple-500/12 border-purple-400/25 text-[#F3F4F6]' : 'bg-teal-500/15 border-teal-400/30 text-white'}`}>
+                        <div className="flex items-center gap-2 mb-0.5 text-[10.5px]">
+                          <span className={msg.speaker === 'ARIA' ? 'text-[#C084FC] font-semibold' : 'text-[#5EEAD4] font-semibold'}>{msg.speaker}</span>
+                          <span className="text-[#9CA3AF] tabular-nums">{msg.time}</span>
+                          {msg.latency?.total_ms != null && (
+                            <span className="ml-auto text-[10px] text-[#5EEAD4] tabular-nums">
+                              {msg.latency.total_ms}ms (STT {msg.latency.stt_ms} · LLM {msg.latency.llm_ms} · TTS {msg.latency.tts_ms})
+                            </span>
+                          )}
+                        </div>
+                        <p className="leading-relaxed">{msg.text}</p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div ref={transcriptEndRef} />
+              </div>
+
+              {handoffCard && (
+                <div className="mx-4 mb-2 bg-amber-500/12 border border-amber-400/40 rounded-xl p-3 text-[12px] text-amber-100 shrink-0">
+                  <div className="font-semibold text-amber-200 flex items-center gap-1.5 mb-1">
+                    <UserCheck className="w-4 h-4" />
+                    Human Handoff — {handoffCard.customer} ({handoffCard.order_id})
+                  </div>
+                  <div>Reason: {handoffCard.reason}</div>
+                  <div className="opacity-90">{handoffCard.summary}</div>
+                </div>
+              )}
+
+              {/* Text fallback input for evaluators without a mic */}
+              <form onSubmit={(e) => { e.preventDefault(); handleSend(inputText); }} className="px-4 py-2.5 flex items-center gap-2 shrink-0">
+                <input
+                  type="text"
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Speak hands-free, or type here (e.g. ORD-103 and 1177)..."
+                  className="flex-1 h-9 px-3.5 rounded-xl bg-[#101217] border border-white/[0.08] text-[13px] text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:border-purple-500/50"
+                />
+                <button type="submit" className="w-9 h-9 rounded-xl bg-purple-600 hover:bg-purple-500 flex items-center justify-center text-white shrink-0 cursor-pointer" aria-label="Send">
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+
+              <div className="px-4 pb-3 flex justify-center shrink-0">
+                <div className="bg-[#101218]/90 border border-purple-500/25 shadow-[0_0_24px_rgba(168,85,247,0.14)] rounded-full px-3 py-1.5 flex flex-wrap items-center justify-center gap-2">
+                  <button type="button" onClick={handleToggleMute} className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 border cursor-pointer ${isMuted ? 'bg-purple-500/25 border-purple-400/50 text-purple-200' : 'bg-[#1A1C24] border-white/[0.08] text-[#D1D5DB]'}`}>
+                    {isMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                    <span>{isMuted ? 'Muted' : 'Mute'}</span>
+                  </button>
+                  <button type="button" onClick={handleToggleHold} className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 border cursor-pointer ${isOnHold ? 'bg-amber-500/20 border-amber-400/45 text-amber-200' : 'bg-[#1A1C24] border-white/[0.08] text-[#D1D5DB]'}`}>
+                    {isOnHold ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                    <span>{isOnHold ? 'Resume' : 'Hold'}</span>
+                  </button>
+                  <button type="button" onClick={() => { const next = !ttsEnabled; setTtsEnabled(next); if (!next) stopPlayback(); }} className="px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 border bg-[#1A1C24] border-white/[0.08] text-[#D1D5DB] cursor-pointer">
+                    {ttsEnabled ? <Volume2 className="w-3.5 h-3.5 text-[#5EEAD4]" /> : <VolumeX className="w-3.5 h-3.5 text-[#6B7280]" />}
+                    <span>{ttsEnabled ? 'TTS On' : 'TTS Off'}</span>
+                  </button>
+                  <button type="button" onClick={handleManualHandoff} className="px-3 py-1.5 rounded-full text-[11.5px] font-medium flex items-center gap-1.5 border bg-amber-500/15 border-amber-400/40 text-amber-200 hover:bg-amber-500/25 cursor-pointer">
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Human Handoff</span>
+                  </button>
+                  <button type="button" onClick={handleEndCall} className="px-3.5 py-1.5 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 bg-red-500 hover:bg-red-600 text-white cursor-pointer">
+                    <PhoneOff className="w-3.5 h-3.5" />
+                    <span>End Call</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Right Context Panel */}
+        <aside className="w-full xl:w-[300px] shrink-0 flex flex-col gap-3 min-h-0 overflow-y-auto">
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
+            <div className="flex items-center gap-2 pb-2 border-b border-white/[0.08]">
+              <Phone className="w-4 h-4 text-[#C084FC]" />
+              <h3 className="text-[13.5px] font-medium text-[#E5E7EB]">Call Details</h3>
+            </div>
+            <div className="pt-2.5 space-y-2 text-[12px]">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#9CA3AF]">Status:</span>
+                <span className="text-[#5EEAD4] font-medium">{voiceStatus}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#9CA3AF]">Intent:</span>
+                <span className="text-[#C084FC] font-medium text-right">{customerIntent}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9CA3AF]">Verification:</span>
+                <span className={`inline-flex items-center gap-1 font-medium ${verifiedOrder ? 'text-emerald-300' : 'text-[#9CA3AF]'}`}>
+                  {verifiedOrder ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+                  {verifiedOrder ? 'Verified' : 'Pending'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9CA3AF]">Live Config:</span>
+                <span className="text-[#D1D5DB] tabular-nums">{Number(aiConfig?.speed || 1).toFixed(2)}x · {aiConfig?.tone || 'Friendly'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#9CA3AF]">Duration:</span>
+                <span className="text-[#F3F4F6] tabular-nums">{formatTime(callDurationSec)}</span>
+              </div>
+            </div>
+          </section>
+
+          {verifiedOrder && (
+            <section className="bg-[#1A1C24] border border-teal-400/35 aura-card-surface rounded-xl p-3.5">
+              <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <span className="flex items-center gap-2 text-[13px] font-medium text-[#5EEAD4]">
+                  <Package className="w-4 h-4" />
+                  Verified Order
+                </span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusBadge(verifiedOrder.status)}`}>{verifiedOrder.status}</span>
+              </div>
+              <div className="pt-2.5 space-y-1.5 text-[12px]">
+                <div className="font-semibold text-[#F3F4F6] tabular-nums">{verifiedOrder.order_id} · {verifiedOrder.customer_name}</div>
+                <div className="text-[#D1D5DB] text-[11.5px]">{verifiedOrder.items}</div>
+                <div className="flex justify-between pt-1"><span className="text-[#9CA3AF]">Total:</span><span className="text-[#F3F4F6] tabular-nums">{formatINR(verifiedOrder.total)}</span></div>
+                <div className="flex justify-between"><span className="text-[#9CA3AF]">Delivery:</span><span className="text-[#D1D5DB] text-right">{verifiedOrder.est_delivery}</span></div>
+                {verifiedOrder.tracking && <div className="flex justify-between"><span className="text-[#9CA3AF]">Tracking:</span><span className="text-[#5EEAD4] tabular-nums">{verifiedOrder.tracking}</span></div>}
+                <div className="flex justify-between"><span className="text-[#9CA3AF]">Cancel Eligible:</span><span className={verifiedOrder.status === 'Processing' ? 'text-emerald-300' : 'text-amber-300'}>{verifiedOrder.status === 'Processing' ? 'Yes' : 'No'}</span></div>
+              </div>
+            </section>
+          )}
+
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 flex-1 min-h-[160px] flex flex-col">
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+              <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
+                <Terminal className="w-4 h-4 text-amber-300" />
+                Backend Tool Trace
+              </span>
+              <span className="text-[10px] text-[#9CA3AF] tabular-nums">{toolTrace.length} calls</span>
+            </div>
+            <div className="pt-2.5 space-y-2 overflow-y-auto flex-1">
+              {toolTrace.length === 0 ? (
+                <div className="text-[11.5px] text-[#6B7280] italic py-4 text-center">No tool calls yet.</div>
+              ) : (
+                toolTrace.map((t, i) => (
+                  <div key={i} className="rounded-xl bg-[#101217] border border-white/[0.08] p-2.5 text-[11px] font-mono">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[#C084FC] font-semibold">{t.name}</span>
+                      <span className={t.status === 200 ? 'text-emerald-300' : 'text-rose-400'}>{t.status}</span>
+                    </div>
+                    <pre className="text-[#D1D5DB] whitespace-pre-wrap break-all text-[10px]">{JSON.stringify(t.output, null, 2)}</pre>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

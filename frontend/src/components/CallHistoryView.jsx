@@ -1,0 +1,723 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Search,
+  Download,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  Lightbulb,
+  ListChecks,
+  Check,
+  Loader2
+} from 'lucide-react';
+
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+const formatTime = (totalSeconds) => {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+};
+
+const WAVE_BARS = [
+  24, 38, 22, 48, 62, 34, 52, 74, 44, 68, 86, 56, 78, 94, 64, 42,
+  72, 88, 52, 38, 66, 92, 78, 54, 40, 60, 82, 68, 46, 30, 56, 74,
+  48, 34, 62, 78, 52, 28, 44, 58, 36, 22, 32, 20
+];
+
+const SPEEDS = [1, 1.25, 1.5, 2];
+
+const getSentimentStyle = (sentiment) => {
+  const s = (sentiment || 'Positive').toLowerCase();
+  if (s === 'review' || s === 'needs review' || s === 'negative') {
+    return {
+      label: 'Review',
+      badge: 'bg-amber-500/15 border-amber-400/35 text-amber-300'
+    };
+  }
+  if (s === 'neutral') {
+    return {
+      label: 'Neutral',
+      badge: 'bg-white/[0.08] border-white/[0.15] text-[#D1D5DB]'
+    };
+  }
+  return {
+    label: 'Positive',
+    badge: 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+  };
+};
+
+const ACTION_ITEMS_KEY = 'aria_call_action_items_v1';
+const getCid = (c) => c?.call_id ?? c?.id;
+
+const buildTranscript = (call) => {
+  const turns = call.transcript || [];
+  const total = Math.max(call.durationSec || 60, turns.length * 15);
+  return turns.map((line, i) => ({
+    ...line,
+    time:
+      line.time ||
+      line.timestamp ||
+      formatTime(
+        line.sec != null
+          ? line.sec
+          : Math.min(total - 5, i * Math.max(12, Math.floor(total / Math.max(turns.length, 1))))
+      )
+  }));
+};
+
+const buildActionItems = (call) => {
+  const key = getCid(call);
+  if (Array.isArray(call.actionItems) && call.actionItems.length > 0) {
+    return call.actionItems;
+  }
+  return [
+    { id: `${key}-a1`, text: `Follow up with ${call.name || call.order_id || 'Caller'}`, done: call.status === 'Completed' },
+    { id: `${key}-a2`, text: 'Log transcript summary to CRM', done: true },
+    { id: `${key}-a3`, text: 'Review AI Call Quality Score', done: false }
+  ];
+};
+
+const AvatarCircle = ({ name, type }) => {
+  if (type === 'ai-monogram') {
+    return (
+      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#7C3AED] via-[#9333EA] to-[#4F46E5] flex items-center justify-center text-white font-semibold text-xs border border-purple-300/35 shrink-0">
+        AI
+      </div>
+    );
+  }
+  const initials = (name || 'AU')
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const palettes = [
+    'from-teal-500/80 to-indigo-600/80',
+    'from-purple-500/80 to-violet-700/80',
+    'from-emerald-500/75 to-teal-700/80',
+    'from-indigo-500/80 to-purple-700/80'
+  ];
+  const idx = (name?.charCodeAt(0) || 0) % palettes.length;
+  return (
+    <div
+      className={`w-10 h-10 rounded-full bg-gradient-to-br ${palettes[idx]} flex items-center justify-center text-white font-medium text-xs border border-white/15 shrink-0`}
+    >
+      {initials}
+    </div>
+  );
+};
+
+export default function CallHistoryView({ calls, selectedCallId = null, onOpenCall, onOpenLive }) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filter, setFilter] = useState('All');
+  const [selectedId, setSelectedId] = useState(selectedCallId || getCid(calls[0]) || null);
+
+  useEffect(() => {
+    if (selectedCallId) setSelectedId(selectedCallId);
+  }, [selectedCallId]);
+
+  // Real audio player state (stored recording or on-demand TTS summary playback)
+  const audioRef = useRef(null);
+  const ttsCacheRef = useRef({});
+  const pendingPlayRef = useRef(false);
+  const [generatedUrl, setGeneratedUrl] = useState(null);
+  const [loadingAudio, setLoadingAudio] = useState(false);
+  const [audioError, setAudioError] = useState(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [audioDuration, setAudioDuration] = useState(0);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const [muted, setMuted] = useState(false);
+
+  useEffect(() => () => {
+    Object.values(ttsCacheRef.current).forEach((u) => {
+      try { URL.revokeObjectURL(u); } catch {}
+    });
+  }, []);
+
+  // Per-call persisted action items state
+  const [checkedMap, setCheckedMap] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(ACTION_ITEMS_KEY) || '{}'); } catch { return {}; }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem(ACTION_ITEMS_KEY, JSON.stringify(checkedMap)); } catch {}
+  }, [checkedMap]);
+
+  const filteredCalls = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return calls.filter((c) => {
+      const s = (c.sentiment || 'Positive').toLowerCase();
+      if (filter === 'Positive' && s !== 'positive') return false;
+      if (
+        filter === 'Needs Review' &&
+        s !== 'review' &&
+        s !== 'needs review' &&
+        s !== 'negative'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      const caller = String(c.name ?? c.customer_name ?? c.order_id ?? '').toLowerCase();
+      return (
+        caller.includes(q) ||
+        String(c.callCode || c.call_id || '').toLowerCase().includes(q) ||
+        String(c.notes || '').toLowerCase().includes(q) ||
+        String(c.summary || c.call_summary || '').toLowerCase().includes(q)
+      );
+    });
+  }, [calls, searchQuery, filter]);
+
+  const selectedCall = useMemo(() => {
+    return (
+      filteredCalls.find((c) => getCid(c) === selectedId || c.id === selectedId) ||
+      filteredCalls[0] ||
+      calls.find((c) => getCid(c) === selectedId || c.id === selectedId) ||
+      calls[0] ||
+      null
+    );
+  }, [filteredCalls, selectedId, calls]);
+
+  const selectedKey = getCid(selectedCall);
+  const storedAudioSrc = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const audioSrc = storedAudioSrc || generatedUrl || null;
+  const playableText = useMemo(() => {
+    if (!selectedCall) return '';
+    const summary = String(selectedCall.summary || selectedCall.call_summary || selectedCall.notes || '').trim();
+    if (summary) return summary.slice(0, 480);
+    const firstAi = (selectedCall.transcript || []).find((l) => /ai|aria/i.test(l.speaker || ''));
+    return String(firstAi?.text || '').trim().slice(0, 480);
+  }, [selectedCall]);
+  const canPlay = Boolean(storedAudioSrc || playableText);
+  const speed = SPEEDS[speedIdx];
+  const totalSec = Math.max(1, audioDuration || selectedCall?.durationSec || 60);
+
+  // Reset playback when switching selected call
+  useEffect(() => {
+    setIsPlaying(false);
+    setCurrentSec(0);
+    setAudioDuration(0);
+    setAudioError(null);
+    pendingPlayRef.current = false;
+    setGeneratedUrl(selectedKey ? ttsCacheRef.current[selectedKey] || null : null);
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+    }
+  }, [selectedKey]);
+
+  useEffect(() => {
+    if (!audioRef.current) return;
+    audioRef.current.playbackRate = speed;
+    audioRef.current.muted = muted;
+  }, [speed, muted, audioSrc]);
+
+  useEffect(() => {
+    if (audioSrc && pendingPlayRef.current && audioRef.current) {
+      pendingPlayRef.current = false;
+      audioRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+    }
+  }, [audioSrc]);
+
+  // KPI metrics derived from live calls array
+  const metrics = useMemo(() => {
+    const total = calls.length;
+    const sumSec = calls.reduce((acc, c) => acc + (c.durationSec || 0), 0);
+    const avgSec = total ? sumSec / total : 0;
+    const positive = calls.filter(
+      (c) => (c.sentiment || 'Positive').toLowerCase() === 'positive'
+    ).length;
+    const resolved = calls.filter((c) => c.resolution_status === 'RESOLVED').length;
+    return {
+      total,
+      avgDuration: formatTime(avgSec),
+      resolutionPct: total ? ((resolved / total) * 100).toFixed(1) : '0.0',
+      positivePct: total ? ((positive / total) * 100).toFixed(1) : '0.0'
+    };
+  }, [calls]);
+
+  const handleToggleItem = (callKey, itemId, defaultDone) => {
+    const mapKey = `${callKey}:${itemId}`;
+    setCheckedMap((prev) => {
+      const current = prev[mapKey] !== undefined ? prev[mapKey] : defaultDone;
+      return { ...prev, [mapKey]: !current };
+    });
+  };
+
+  const handleExport = () => {
+    const rows = [
+      ['ID', 'Caller', 'Status', 'Sentiment', 'Duration', 'Timestamp', 'Summary'].join(','),
+      ...filteredCalls.map((c) =>
+        [
+          c.callCode || `ARIA-${c.id}`,
+          `"${(c.name || '').replace(/"/g, '""')}"`,
+          c.status || '',
+          c.sentiment || 'Positive',
+          formatTime(c.durationSec),
+          `"${(c.timestamp || 'Today').replace(/"/g, '""')}"`,
+          `"${(c.summary || c.notes || '').replace(/\n/g, ' ').replace(/"/g, '""')}"`
+        ].join(',')
+      )
+    ];
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'aria-call-history.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleTogglePlay = async () => {
+    if (!canPlay || loadingAudio) return;
+    if (audioSrc && audioRef.current) {
+      if (isPlaying) {
+        audioRef.current.pause();
+        setIsPlaying(false);
+      } else {
+        audioRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      }
+      return;
+    }
+    if (!selectedKey || !playableText) return;
+    setLoadingAudio(true);
+    setAudioError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/tts/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: playableText,
+          speaker: 'simran_en_customer',
+          speed: 1.0,
+          language: selectedCall?.language || 'en-IN'
+        })
+      });
+      if (!res.ok) throw new Error(`TTS ${res.status}`);
+      const data = await res.json();
+      if (!data.audio_base64) throw new Error('No audio returned');
+      const bin = atob(data.audio_base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+      ttsCacheRef.current[selectedKey] = url;
+      pendingPlayRef.current = true;
+      setGeneratedUrl(url);
+    } catch {
+      setAudioError('Audio unavailable');
+    } finally {
+      setLoadingAudio(false);
+    }
+  };
+
+  const handleScrub = (e) => {
+    if (!audioSrc || !audioRef.current) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const target = ratio * totalSec;
+    audioRef.current.currentTime = target;
+    setCurrentSec(target);
+  };
+
+  const progressRatio = Math.max(0, Math.min(1, currentSec / totalSec));
+  const transcriptLines = selectedCall ? buildTranscript(selectedCall) : [];
+  const actionItems = selectedCall ? buildActionItems(selectedCall) : [];
+
+  return (
+    <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto lg:overflow-hidden">
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="flex items-center gap-3">
+          <h2 className="text-[20px] font-semibold text-[#F3F4F6] tracking-tight">
+            Call History
+          </h2>
+          <button
+            type="button"
+            onClick={handleExport}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A1C24] hover:bg-[#232632] border border-white/[0.1] text-[12px] font-medium text-[#E5E7EB] transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5 text-[#9CA3AF]" />
+            <span>Export</span>
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search calls..."
+              className="h-8 w-44 sm:w-52 pl-8 pr-3 rounded-lg bg-[#101217] border border-white/[0.08] text-[12.5px] text-[#F3F4F6] placeholder-[#6B7280] focus:outline-none focus:border-purple-500/50"
+            />
+          </div>
+
+          {['All', 'Positive', 'Needs Review'].map((pill) => {
+            const active = filter === pill;
+            let cls = 'bg-[#1A1C24] border-white/[0.1] text-[#9CA3AF] hover:text-white';
+            if (active && pill === 'All') {
+              cls = 'bg-gradient-to-r from-purple-600 to-violet-500 border-purple-400/50 text-white shadow-[0_0_12px_rgba(168,85,247,0.45)]';
+            } else if (active && pill === 'Positive') {
+              cls = 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300';
+            } else if (active && pill === 'Needs Review') {
+              cls = 'bg-amber-500/20 border-amber-400/50 text-amber-300';
+            } else if (pill === 'Positive') {
+              cls = 'bg-emerald-500/10 border-emerald-400/25 text-emerald-300/80 hover:bg-emerald-500/15';
+            } else if (pill === 'Needs Review') {
+              cls = 'bg-amber-500/10 border-amber-400/25 text-amber-300/80 hover:bg-amber-500/15';
+            }
+            return (
+              <button
+                key={pill}
+                type="button"
+                onClick={() => setFilter(pill)}
+                className={`px-3 py-1 rounded-full text-[11.5px] font-medium border transition-all cursor-pointer ${cls}`}
+              >
+                {pill}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 4 KPI Stat Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+        <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4">
+          <div className="text-[11.5px] text-[#9CA3AF]">Total Calls</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-[24px] font-semibold text-[#F3F4F6] tabular-nums leading-none">
+              {metrics.total}
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10.5px] font-medium">
+              Live
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4">
+          <div className="text-[11.5px] text-[#9CA3AF]">Avg. Duration</div>
+          <div className="mt-1.5 text-[24px] font-semibold text-[#F3F4F6] tabular-nums leading-none">
+            {metrics.avgDuration}
+          </div>
+        </div>
+
+        <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4">
+          <div className="text-[11.5px] text-[#9CA3AF]">AI Resolution</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-[24px] font-semibold text-[#F3F4F6] tabular-nums leading-none">
+              {metrics.resolutionPct}%
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10.5px] font-medium">
+              +3.1%
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4">
+          <div className="text-[11.5px] text-[#9CA3AF]">Positive Sentiment</div>
+          <div className="mt-1.5 flex items-baseline justify-between gap-2">
+            <span className="text-[24px] font-semibold text-[#F3F4F6] tabular-nums leading-none">
+              {metrics.positivePct}%
+            </span>
+            <span className="px-2 py-0.5 rounded-full bg-purple-500/15 border border-purple-400/35 text-[#C084FC] text-[10.5px] font-medium">
+              Score
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main 3-Column Split */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 xl:grid-cols-12 gap-3">
+        {/* Left: Call List */}
+        <section className="xl:col-span-3 bg-[#15171E] border border-white/[0.08] aura-card-surface rounded-xl p-3 flex flex-col gap-2 overflow-y-auto min-h-[220px]">
+          {filteredCalls.length > 0 ? (
+            filteredCalls.map((call) => {
+              const key = getCid(call);
+              const isSelected = getCid(selectedCall) === key;
+              const style = getSentimentStyle(call.sentiment);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setSelectedId(key)}
+                  className={`w-full text-left rounded-xl p-3 border flex items-center justify-between gap-2 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-gradient-to-r from-[#7C3AED]/25 via-[#1C222A]/90 to-[#14B8A6]/20 border-[#2DD4BF]/55 shadow-[0_0_16px_rgba(168,85,247,0.16)]'
+                      : 'bg-[#1A1C24] border-white/[0.08] hover:border-white/20'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AvatarCircle name={call.name} type={call.avatarType} />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-medium text-[#F3F4F6] truncate">
+                        {call.name}
+                      </div>
+                      <div className="text-[11px] text-[#9CA3AF] tabular-nums mt-0.5">
+                        {formatTime(call.durationSec)}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0 ${style.badge}`}
+                  >
+                    {style.label}
+                  </span>
+                </button>
+              );
+            })
+          ) : (
+            <div className="text-center py-8 text-xs text-[#6B7280]">
+              No calls match this filter.
+            </div>
+          )}
+        </section>
+
+        {/* Center: Player + Transcript */}
+        <section className="xl:col-span-6 bg-[#15171E] border border-white/[0.08] aura-card-surface rounded-xl p-4 sm:p-5 flex flex-col gap-4 overflow-y-auto min-h-[300px]">
+          {selectedCall ? (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-[18px] font-semibold text-[#F3F4F6] leading-tight">
+                    {selectedCall.name}
+                  </h3>
+                  <div className="text-[11.5px] text-[#9CA3AF] mt-0.5">
+                    {selectedCall.timestamp || 'Today'} · ID #{selectedCall.callCode || `ARIA-${selectedCall.id}`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="text-[15px] font-medium text-[#D1D5DB] tabular-nums">
+                    {formatTime(selectedCall.durationSec)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenLive ? onOpenLive() : onOpenCall?.(getCid(selectedCall)))}
+                    className="px-2.5 py-1 rounded-lg bg-[#1A1C24] hover:bg-purple-600/25 border border-white/[0.1] hover:border-purple-400/45 text-[11px] font-medium text-[#D1D5DB] hover:text-white transition-colors cursor-pointer"
+                  >
+                    Open Live
+                  </button>
+                </div>
+              </div>
+
+              {/* Waveform Player */}
+              {audioSrc && (
+                <audio
+                  ref={audioRef}
+                  src={audioSrc}
+                  onLoadedMetadata={(e) => setAudioDuration(e.currentTarget.duration || 0)}
+                  onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime || 0)}
+                  onEnded={() => setIsPlaying(false)}
+                />
+              )}
+              <div className={`bg-[#1A1C24] border border-white/[0.08] rounded-xl p-4 flex items-center gap-4 ${!canPlay ? 'opacity-65' : ''}`}>
+                <button
+                  type="button"
+                  disabled={!canPlay || loadingAudio}
+                  onClick={handleTogglePlay}
+                  className="w-11 h-11 rounded-full bg-gradient-to-br from-purple-500 to-violet-700 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white flex items-center justify-center shadow-[0_0_18px_rgba(168,85,247,0.45)] shrink-0 cursor-pointer transition-all"
+                  aria-label={isPlaying ? 'Pause recording' : 'Play recording'}
+                >
+                  {loadingAudio ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : isPlaying ? (
+                    <Pause className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                  )}
+                </button>
+
+                <div className="flex-1 min-w-0">
+                  {/* Clickable Waveform Bars */}
+                  <div
+                    onClick={handleScrub}
+                    className={`h-11 flex items-center gap-[3px] select-none ${audioSrc ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                    title={audioSrc ? 'Click to seek' : 'Audio unavailable'}
+                  >
+                    {WAVE_BARS.map((h, i) => {
+                      const pct = i / (WAVE_BARS.length - 1);
+                      const played = Boolean(audioSrc) && pct <= progressRatio;
+                      const isCenter = pct > 0.35 && pct < 0.65;
+                      return (
+                        <div
+                          key={i}
+                          style={{ height: `${Math.max(16, h)}%` }}
+                          className={`flex-1 rounded-full transition-colors duration-150 ${
+                            played
+                              ? isCenter
+                                ? 'bg-gradient-to-t from-purple-400 to-[#2DD4BF]'
+                                : 'bg-purple-400'
+                              : 'bg-white/[0.15]'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+
+                  {/* Scrubber Bar */}
+                  <div
+                    onClick={handleScrub}
+                    className={`mt-1.5 h-1 rounded-full bg-white/[0.12] relative ${audioSrc ? 'cursor-pointer' : 'cursor-not-allowed'}`}
+                  >
+                    <div
+                      style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
+                      className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
+                    </div>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
+                    <span>
+                      {audioSrc
+                        ? `${formatTime(currentSec)} / ${formatTime(totalSec)}`
+                        : loadingAudio
+                        ? 'Generating audio...'
+                        : audioError || (canPlay ? 'Click play for summary audio' : 'Audio unavailable')}
+                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={!audioSrc}
+                        onClick={() => setMuted((v) => !v)}
+                        className="hover:text-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                        aria-label={muted ? 'Unmute' : 'Mute'}
+                      >
+                        {muted ? (
+                          <VolumeX className="w-3.5 h-3.5 text-red-400" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!audioSrc}
+                        onClick={() => setSpeedIdx((i) => (i + 1) % SPEEDS.length)}
+                        className="hover:text-white disabled:opacity-40 font-medium cursor-pointer disabled:cursor-not-allowed"
+                        title="Change playback speed"
+                      >
+                        {speed.toFixed(speed === 1 || speed === 2 ? 1 : 2)}x
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Timestamped Transcript */}
+              <div className="space-y-2.5 flex-1">
+                {transcriptLines.map((line, i) => {
+                  const isAI = (line.speaker || '').toUpperCase() === 'AI' || (line.speaker || '').toUpperCase() === 'ARIA';
+                  return (
+                    <div
+                      key={i}
+                      className="flex items-start gap-2.5 text-[13px] leading-relaxed"
+                    >
+                      <span className="text-[11px] text-[#6B7280] tabular-nums mt-0.5 shrink-0 w-10">
+                        {line.time}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium shrink-0 ${
+                          isAI
+                            ? 'bg-purple-500/25 border border-purple-400/40 text-purple-200'
+                            : 'bg-teal-500/15 border border-teal-400/35 text-teal-200'
+                        }`}
+                      >
+                        {isAI ? 'ARIA' : String(selectedCall.name || selectedCall.customer_name || 'Guest').split(' ')[0]}
+                      </span>
+                      <p className="text-[#E5E7EB] flex-1">{line.text}</p>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="text-center py-12 text-xs text-[#6B7280]">
+              Select a call to inspect its transcript and summary.
+            </div>
+          )}
+        </section>
+
+        {/* Right: AI Summary + Action Items */}
+        <aside className="xl:col-span-3 flex flex-col gap-3 min-h-0">
+          {/* AI Summary */}
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 shrink-0">
+            <div className="flex items-center gap-2 pb-2.5 border-b border-white/[0.08]">
+              <Lightbulb className="w-4 h-4 text-[#A855F7] drop-shadow-[0_0_8px_rgba(168,85,247,0.7)]" />
+              <h3 className="text-[14px] font-medium text-[#E5E7EB]">
+                AI Summary
+              </h3>
+            </div>
+
+            {selectedCall ? (
+              <div className="mt-3 space-y-2.5">
+                <div className="flex items-start gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#A855F7] shadow-[0_0_8px_#A855F7] mt-1.5 shrink-0" />
+                  <p className="text-[12.5px] text-[#D1D5DB] leading-relaxed">
+                    {selectedCall.summary || selectedCall.notes || 'Summary pending.'}
+                  </p>
+                </div>
+                {selectedCall.aiQualityScore != null && (
+                  <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between text-[11.5px]">
+                    <span className="text-[#9CA3AF]">AI Quality Score</span>
+                    <span className="px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/35 text-[#C084FC] font-medium tabular-nums">
+                      {selectedCall.aiQualityScore}/100
+                    </span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-[#6B7280]">No call selected.</p>
+            )}
+          </section>
+
+          {/* Action Items */}
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 flex-1 overflow-y-auto min-h-[160px]">
+            <div className="flex items-center gap-2 pb-2.5 border-b border-white/[0.08]">
+              <ListChecks className="w-4 h-4 text-[#A855F7]" />
+              <h3 className="text-[14px] font-medium text-[#E5E7EB]">
+                Action Items
+              </h3>
+            </div>
+
+            <div className="mt-3 space-y-2.5">
+              {actionItems.map((item) => {
+                const callKey = getCid(selectedCall);
+                const mapKey = `${callKey}:${item.id}`;
+                const done =
+                  checkedMap[mapKey] !== undefined ? checkedMap[mapKey] : item.done;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleToggleItem(callKey, item.id, item.done)}
+                    className="w-full flex items-start gap-2.5 text-left group cursor-pointer"
+                  >
+                    <span
+                      className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center shrink-0 border transition-colors ${
+                        done
+                          ? 'bg-purple-600 border-purple-400 text-white'
+                          : 'bg-[#101217] border-white/[0.2] group-hover:border-purple-400/60'
+                      }`}
+                    >
+                      {done && <Check className="w-3 h-3" strokeWidth={3} />}
+                    </span>
+                    <span
+                      className={`text-[12.5px] leading-snug ${
+                        done ? 'text-[#9CA3AF] line-through' : 'text-[#E5E7EB]'
+                      }`}
+                    >
+                      {item.text}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}
