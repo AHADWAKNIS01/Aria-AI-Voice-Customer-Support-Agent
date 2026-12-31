@@ -18,6 +18,7 @@ import VoiceAssistantView from './components/VoiceAssistantView.jsx';
 import LandingPage from './components/LandingPage.jsx';
 import { LoginPage, SignupPage } from './components/AuthPages.jsx';
 import AdminPortal from './components/AdminPortal.jsx';
+import ProtectedRoute from './components/ProtectedRoute.jsx';
 import { ORDERS_KEY, CALLS_KEY, USER_KEY, AI_CONFIG_KEY, readAiConfig } from './data/shared.js';
 import { INITIAL_ORDERS } from './data/catalog.js';
 import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow, getAuthHeaders, getGuestSessionId } from './lib/supabase.js';
@@ -110,6 +111,7 @@ export default function App() {
   const [user, setUser] = useState(() => {
     try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; }
   });
+  const [authReady, setAuthReady] = useState(!supabase);
   const [aiConfig, setAiConfig] = useState(() => readAiConfig());
 
   const initialLoc = parseLocation();
@@ -240,15 +242,44 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!supabase) return undefined;
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) loadSupabaseData(data.session.user);
-      else loadSupabaseData(null);
+    if (!supabase) {
+      setUser(null);
+      setAuthReady(true);
+      return undefined;
+    }
+    let mounted = true;
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!mounted) return;
+      if (data.session?.user) {
+        await loadSupabaseData(data.session.user);
+      } else {
+        setUser(null);
+        setCalls([]);
+        try { localStorage.removeItem(USER_KEY); } catch {}
+        await loadSupabaseData(null);
+      }
+      if (mounted) setAuthReady(true);
+    }).catch(() => {
+      if (mounted) {
+        setUser(null);
+        setAuthReady(true);
+      }
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) loadSupabaseData(session.user);
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT' || !session?.user) {
+        setUser(null);
+        setCalls([]);
+        setOrders(INITIAL_ORDERS);
+        try { localStorage.removeItem(USER_KEY); } catch {}
+      } else {
+        loadSupabaseData(session.user);
+      }
+      setAuthReady(true);
     });
-    return () => sub?.subscription?.unsubscribe();
+    return () => {
+      mounted = false;
+      sub?.subscription?.unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -388,17 +419,13 @@ export default function App() {
     showToast(`Welcome, ${nextUser.name}!`);
   };
 
-  // Direct redirects on auth state / route load (never show "not admin" error screen)
+  // Redirect signed-in users away from auth pages after session verification
   useEffect(() => {
-    if (route === 'admin') {
-      if (!user) navigate('/admin/login', { replace: true });
-      else if (!isAdminUser(user)) navigate('/user/dashboard', { replace: true });
-      return;
-    }
+    if (!authReady) return;
     if (user && (route === 'login' || route === 'signup')) {
       navigate(isAdminUser(user) ? '/admin/dashboard' : '/user/dashboard', { replace: true });
     }
-  }, [route, user, navigate]);
+  }, [authReady, route, user, navigate]);
 
   const handleLogout = async () => {
     if (supabase) await supabase.auth.signOut().catch(() => {});
@@ -426,11 +453,15 @@ export default function App() {
     </div>
   );
 
-  // /admin/* — strict single-admin email gate with silent redirects
+  // /admin/* — protected by verified Supabase session + single admin email allowlist
   if (route === 'admin') {
-    if (!user || !isAdminUser(user)) return null;
     return (
-      <>
+      <ProtectedRoute
+        isReady={authReady}
+        isAllowed={Boolean(user && isAdminUser(user))}
+        redirectTo={user ? '/user/dashboard' : '/admin/login'}
+        onRedirect={(path) => navigate(path, { replace: true })}
+      >
         <AdminPortal
           user={user}
           orders={orders}
@@ -465,7 +496,7 @@ export default function App() {
           skipInternalAuth
         />
         {toastBanner}
-      </>
+      </ProtectedRoute>
     );
   }
 
