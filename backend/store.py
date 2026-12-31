@@ -190,19 +190,23 @@ def update_order_status(order_id: str, status: str) -> dict[str, Any] | None:
     return updated
 
 
-def reset_demo_data() -> list[dict[str, Any]]:
+def reset_demo_data(reset_calls: bool = False) -> list[dict[str, Any]]:
     seed = get_seed_orders()
     sb = _get_supabase()
     if sb:
         try:
             sb.table("orders").delete().neq("order_id", "").execute()
             sb.table("orders").insert(seed).execute()
+            if reset_calls:
+                sb.table("calls").delete().neq("call_id", "").execute()
         except Exception as exc:
             logger.warning("Supabase reset_demo_data failed; falling back to local JSON: %s", exc)
 
     with _LOCK:
         data = _read_local()
         data["orders"] = seed
+        if reset_calls:
+            data["calls"] = []
         _write_local(data)
     return seed
 

@@ -284,9 +284,9 @@ def api_post_order(order: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/demo/reset")
-def api_demo_reset() -> dict[str, Any]:
-    orders = store.reset_demo_data()
-    return {"ok": True, "orders": orders}
+def api_demo_reset(reset_calls: bool = False) -> dict[str, Any]:
+    orders = store.reset_demo_data(reset_calls=reset_calls)
+    return {"ok": True, "orders": orders, "calls_reset": reset_calls}
 
 
 @app.get("/api/calls")

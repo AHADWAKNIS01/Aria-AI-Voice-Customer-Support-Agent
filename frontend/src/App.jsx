@@ -451,7 +451,7 @@ export default function App() {
           onLogout={handleLogout}
           onResetAllData={async () => {
             try {
-              const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
+              const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST' });
               if (res.ok) {
                 const data = await res.json();
                 if (Array.isArray(data.orders)) setOrders(data.orders);

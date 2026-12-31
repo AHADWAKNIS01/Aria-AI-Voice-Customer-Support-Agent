@@ -1573,9 +1573,17 @@ export default function AdminPortal({
                           <td className="py-3 px-2 font-semibold text-white tabular-nums">{formatINR(o.total)}</td>
                           <td className="py-3 px-2 text-[#9CA3AF]">{o.est_delivery}</td>
                           <td className="py-3 px-2">
-                            <button type="button" onClick={() => toggleOrderCancelEligible(o.order_id)} className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-medium border cursor-pointer ${o.cancel_eligible ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : 'bg-white/[0.05] border-white/10 text-[#9CA3AF]'}`}>
-                              {o.cancel_eligible ? 'Eligible' : 'Locked'}
-                            </button>
+                            {(() => {
+                              const eligible = o.status === 'Processing';
+                              return (
+                                <span
+                                  title="Auto (Processing only)"
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-medium border ${eligible ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : 'bg-white/[0.05] border-white/10 text-[#9CA3AF]'}`}
+                                >
+                                  {eligible ? 'Eligible' : 'Locked'} · Auto (Processing only)
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td className="py-3 px-2">
                             <select value={o.status} onChange={(e) => updateOrderStatus(o.order_id, e.target.value)} className="bg-[#12141E] border border-white/15 rounded-lg px-2 py-1 text-[11.5px] text-white outline-none">
