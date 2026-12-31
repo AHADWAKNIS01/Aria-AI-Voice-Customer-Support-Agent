@@ -47,8 +47,8 @@ const ADMIN_TAB_TO_PATH = {
   dashboard: '/admin/dashboard',
   'voice-manager': '/admin/controls',
   calls: '/admin/calls',
-  orders: '/admin/dashboard',
-  settings: '/admin/controls'
+  orders: '/admin/orders',
+  settings: '/admin/settings'
 };
 
 const parseLocation = () => {
@@ -66,6 +66,8 @@ const parseLocation = () => {
   if (path === '/admin/dashboard') return { view: 'admin', adminTab: 'dashboard', callId: null };
   if (path === '/admin/controls') return { view: 'admin', adminTab: 'voice-manager', callId: null };
   if (path === '/admin/calls') return { view: 'admin', adminTab: 'calls', callId };
+  if (path === '/admin/orders') return { view: 'admin', adminTab: 'orders', callId: null };
+  if (path === '/admin/settings') return { view: 'admin', adminTab: 'settings', callId: null };
   return { view: 'landing', fallbackHome: true, callId: null };
 };
 

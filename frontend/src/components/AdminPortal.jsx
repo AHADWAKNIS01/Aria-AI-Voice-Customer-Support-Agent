@@ -1479,12 +1479,25 @@ export default function AdminPortal({
 
                     <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
                       {(selectedCall.transcript || []).map((line, i) => {
-                        const isAI = line.speaker === 'AI' || line.speaker === 'ARIA';
+                        const spk = String(line.speaker || '').toUpperCase();
+                        const isAI = spk === 'AI' || spk === 'ARIA';
+                        const isTool = spk === 'TOOL';
+                        const latencyMs = line.latency_ms ?? line.latency?.total_ms ?? null;
+                        if (isTool) {
+                          return (
+                            <div key={i} className="px-2.5 py-1.5 rounded-lg text-[11px] font-mono bg-gradient-to-r from-purple-500/15 to-teal-500/15 border border-teal-400/30 text-teal-100 flex items-center gap-2">
+                              <span className="text-[9.5px] font-bold uppercase px-1.5 py-0.5 rounded bg-purple-500/30 text-purple-100 shrink-0">TOOL</span>
+                              <span className="break-all flex-1">{line.text}</span>
+                              {line.time && <span className="text-[10px] text-[#9CA3AF] tabular-nums shrink-0">{line.time}</span>}
+                            </div>
+                          );
+                        }
                         return (
                           <div key={i} className="p-3 rounded-xl text-[12.5px] bg-white/[0.03] border border-white/[0.06] text-[#D1D5DB]">
                             <div className="flex items-center gap-2 mb-1">
                               <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${isAI ? 'bg-purple-500/30 text-purple-200' : 'bg-teal-500/30 text-teal-200'}`}>{line.speaker}</span>
                               {line.time && <span className="text-[10.5px] text-[#9CA3AF] tabular-nums">{line.time}</span>}
+                              {isAI && latencyMs != null && <span className="ml-auto text-[10px] text-[#5EEAD4] tabular-nums">{latencyMs}ms</span>}
                             </div>
                             {line.text}
                           </div>
@@ -1507,7 +1520,16 @@ export default function AdminPortal({
                       </button>
                       {showToolTrace && (
                         <pre className="mt-3 p-3 rounded-xl bg-black/40 border border-white/10 text-[11px] text-teal-200 font-mono overflow-x-auto whitespace-pre-wrap">
-                          {JSON.stringify({ code: selectedCall.callCode, status: selectedCall.status, quality: selectedCall.aiQualityScore, notes: selectedCall.notes }, null, 2)}
+                          {JSON.stringify({
+                            code: selectedCall.callCode || selectedCall.call_id,
+                            status: selectedCall.status,
+                            customer_intent: selectedCall.customer_intent || null,
+                            order_id: selectedCall.order_id || null,
+                            tools_used: selectedCall.tools_used || selectedCall.toolsUsed || [],
+                            voice_settings: selectedCall.voice_settings || null,
+                            quality: selectedCall.aiQualityScore,
+                            notes: selectedCall.notes
+                          }, null, 2)}
                         </pre>
                       )}
                     </div>
@@ -1633,15 +1655,19 @@ export default function AdminPortal({
                 <div className="aria-glass rounded-2xl p-5 space-y-2.5">
                   <h2 className="text-[15px] font-semibold text-white mb-2">Voice Engine &amp; Privacy Toggles</h2>
                   {[
-                    ['maskPhones', 'Mask Customer Phone Numbers', true],
-                    ['speechFallback', 'Browser Web Speech Fallback', false],
-                    ['recordingStorage', 'Call Recording Storage', false],
-                    ['autoSummaries', 'Auto-Generate AI Summaries', false]
-                  ].map(([key, label, active]) => (
+                    ['maskPhones', 'Mask Customer Phone Numbers', true, null],
+                    ['speechFallback', 'Browser Web Speech Fallback', false, 'Not active'],
+                    ['recordingStorage', 'Call Recording Storage', true, 'Active (WebM upload)'],
+                    ['autoSummaries', 'Auto-Generate AI Summaries', false, 'Not active']
+                  ].map(([key, label, active, badge]) => (
                     <label key={key} className={`flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[13px] text-[#D1D5DB] ${active ? 'cursor-pointer' : 'opacity-55 cursor-not-allowed'}`}>
                       <span className="flex items-center gap-2">
                         {label}
-                        {!active && <span className="px-2 py-0.5 rounded-full text-[10px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Not active</span>}
+                        {badge && (
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] border ${active ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : 'bg-white/[0.06] border-white/10 text-[#9CA3AF]'}`}>
+                            {badge}
+                          </span>
+                        )}
                       </span>
                       <input type="checkbox" disabled={!active} checked={!!sysSettings[key]} onChange={(e) => setSysSettings((s) => ({ ...s, [key]: e.target.checked }))} className="accent-teal-400 w-4 h-4 disabled:cursor-not-allowed" />
                     </label>
