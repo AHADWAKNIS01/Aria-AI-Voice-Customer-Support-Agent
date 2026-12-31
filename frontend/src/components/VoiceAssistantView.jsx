@@ -24,12 +24,8 @@ const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 const STEPPER_STAGES = [
   { id: 'ready', label: 'Ready' },
-  { id: 'greeting', label: 'Greeting' },
-  { id: 'issue', label: 'Issue' },
-  { id: 'verify', label: 'Verify' },
-  { id: 'lookup', label: 'Lookup' },
-  { id: 'response', label: 'Response' },
-  { id: 'action', label: 'Action' },
+  { id: 'listening', label: 'Listening' },
+  { id: 'verified', label: 'Verified' },
   { id: 'saved', label: 'Saved' }
 ];
 
@@ -1085,7 +1081,7 @@ export default function VoiceAssistantView({
   };
 
   const stepIdx = useMemo(() => {
-    const map = { idle: 0, greeting: 1, issue: 2, verify: 3, lookup: 4, response: 5, confirm_cancel: 6, action_done: 6, ended: 7, transferred: 7, saved: 7 };
+    const map = { idle: 0, greeting: 1, issue: 1, verify: 1, lookup: 1, response: 2, confirm_cancel: 2, action_done: 2, ended: 3, transferred: 3, saved: 3 };
     return map[callPhase] ?? 0;
   }, [callPhase]);
 
@@ -1100,22 +1096,22 @@ export default function VoiceAssistantView({
 
   return (
     <div className="flex-1 flex flex-col gap-3 min-h-0">
-      {/* 8-Stage Call Flow Stepper */}
-      <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl px-4 py-2.5 overflow-x-auto shrink-0">
-        <div className="flex items-center justify-between min-w-[600px] gap-2">
+      {/* Slim 4-Step Call Flow Pill */}
+      <div className="bg-[#1A1C24] border border-white/[0.08] rounded-full px-3 py-1.5 self-start shrink-0 overflow-x-auto max-w-full">
+        <div className="flex items-center gap-2 whitespace-nowrap">
           {STEPPER_STAGES.map((stage, idx) => {
             const done = idx < stepIdx;
             const current = idx === stepIdx;
             return (
               <React.Fragment key={stage.id}>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-semibold border ${done ? 'bg-teal-500/20 border-teal-400/50 text-teal-200' : current ? 'bg-purple-500/35 border-purple-400 text-white shadow-[0_0_12px_rgba(168,85,247,0.5)]' : 'bg-[#101217] border-white/[0.1] text-[#6B7280]'}`}>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-semibold border ${done ? 'bg-teal-500/20 border-teal-400/50 text-teal-200' : current ? 'bg-purple-500/35 border-purple-400 text-white' : 'bg-[#101217] border-white/[0.1] text-[#6B7280]'}`}>
                     {done ? '✓' : idx + 1}
                   </span>
                   <span className={`text-[11px] font-medium ${current ? 'text-[#F3F4F6]' : done ? 'text-[#5EEAD4]' : 'text-[#6B7280]'}`}>{stage.label}</span>
                 </div>
                 {idx < STEPPER_STAGES.length - 1 && (
-                  <div className={`flex-1 h-px min-w-[16px] ${done ? 'bg-teal-400/50' : 'bg-white/[0.08]'}`} />
+                  <span className={`text-[10px] ${done ? 'text-teal-400/60' : 'text-[#4B5563]'}`}>→</span>
                 )}
               </React.Fragment>
             );
