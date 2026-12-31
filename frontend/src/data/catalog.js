@@ -108,6 +108,7 @@ export const INITIAL_ORDERS = [
     status: 'Out for Delivery',
     est_delivery: 'Expected by 6 PM today',
     tracking: 'BlueDart BD-982103',
+    notes: 'BlueDart BD-982103. Expected by 6 PM today.',
     cancel_eligible: false
   },
   {
@@ -120,6 +121,7 @@ export const INITIAL_ORDERS = [
     status: 'Delivered',
     est_delivery: 'Delivered 14 days ago',
     tracking: 'Delhivery DL-441029',
+    notes: 'Delhivery DL-441029. Delivered 14 days ago.',
     cancel_eligible: false
   },
   {
@@ -132,6 +134,7 @@ export const INITIAL_ORDERS = [
     status: 'Processing',
     est_delivery: 'Ordered 3 hours ago',
     tracking: null,
+    notes: 'Ordered 3 hours ago.',
     cancel_eligible: true
   },
   {
@@ -144,6 +147,7 @@ export const INITIAL_ORDERS = [
     status: 'Delivered',
     est_delivery: 'Delivered 3 days ago',
     tracking: 'BlueDart BD-982377',
+    notes: 'BlueDart BD-982377. Delivered 3 days ago.',
     cancel_eligible: false
   },
   {
@@ -156,6 +160,7 @@ export const INITIAL_ORDERS = [
     status: 'Shipped',
     est_delivery: 'Expected in 2 days',
     tracking: 'Delhivery DL-441506',
+    notes: 'Delhivery DL-441506. Expected in 2 days.',
     cancel_eligible: false
   },
   {
@@ -168,6 +173,7 @@ export const INITIAL_ORDERS = [
     status: 'Delivered',
     est_delivery: 'Delivered yesterday',
     tracking: 'BlueDart BD-982410',
+    notes: 'BlueDart BD-982410. Delivered yesterday.',
     cancel_eligible: false
   }
 ];

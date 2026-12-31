@@ -23,7 +23,6 @@ import {
 } from 'lucide-react';
 
 import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
-import { INITIAL_ORDERS } from '../data/catalog.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -1276,7 +1275,7 @@ export default function VoiceAssistantView({
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(147,51,234,0.08)_0%,transparent_70%)]" />
 
           {!callActive ? (
-            <div className="flex-1 flex flex-col items-center justify-start px-6 pt-8 pb-6 overflow-y-auto relative z-10">
+            <div className="flex-1 flex flex-col items-center justify-center px-6 py-8 overflow-y-auto relative z-10">
               <div className="w-16 h-16 shrink-0 rounded-2xl bg-[#1A1C24] border border-purple-500/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.28)] mb-4">
                 <img src="/aria-logo.png" alt="ARIA" className="w-10 h-10 object-contain" />
               </div>
@@ -1311,43 +1310,6 @@ export default function VoiceAssistantView({
                   <RotateCcw className="w-4 h-4 text-[#C084FC]" />
                   <span>{resettingDemo ? 'Resetting...' : 'Reset demo data'}</span>
                 </button>
-              </div>
-
-              <div className="w-full max-w-3xl mt-6">
-                <div className="flex items-center justify-between mb-2 px-1 text-[11px]">
-                  <span className="font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                    Sample Orders (Click to copy){!orders?.length ? ' · Offline Demo' : ''}
-                  </span>
-                  <span className="text-[#5EEAD4]">ID · Last 4 phone digits</span>
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {(orders?.length ? orders : INITIAL_ORDERS).map((ord) => (
-                    <button
-                      key={ord.order_id}
-                      type="button"
-                      onClick={() => handleCopy(`${ord.order_id} ${ord.phone_last4}`, ord.order_id)}
-                      className="bg-[#1A1C24] hover:bg-[#212430] border border-white/[0.08] hover:border-purple-500/40 aura-card-surface rounded-xl p-3 text-left flex flex-col gap-1 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold text-[#F3F4F6] tabular-nums inline-flex items-center gap-1.5">
-                          {ord.order_id} · <span className="text-[#5EEAD4]">{ord.phone_last4}</span>
-                          {copiedId === ord.order_id
-                            ? <Check className="w-3 h-3 text-emerald-300" />
-                            : <Copy className="w-3 h-3 text-[#6B7280]" />}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusBadge(ord.status)}`}>{ord.status}</span>
-                      </div>
-                      <div className="text-[12px] text-[#D1D5DB]">{ord.customer_name}</div>
-                      <div className="text-[11px] text-[#9CA3AF] truncate">{ord.items}</div>
-                      <div className="flex justify-between text-[10.5px] text-[#9CA3AF] pt-0.5">
-                        <span className="tabular-nums">{formatINR(ord.total)} · {ord.payment_type || 'Prepaid'} · {ord.est_delivery}</span>
-                        <span className={ord.status === 'Processing' ? 'text-emerald-300' : 'text-amber-300'}>
-                          {copiedId === ord.order_id ? 'Copied!' : ord.status === 'Processing' ? 'Cancel Eligible' : 'No Cancel'}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
               </div>
 
               {handoffCard && (

@@ -52,7 +52,7 @@ import {
   DEFAULT_AI_CONFIG,
   computeCallMetrics
 } from '../data/shared.js';
-import { CATALOG_PRODUCTS } from '../data/catalog.js';
+import { CATALOG_PRODUCTS, INITIAL_ORDERS } from '../data/catalog.js';
 
 const getCid = (c) => c?.call_id ?? c?.id;
 
@@ -731,7 +731,8 @@ export default function AdminPortal({
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    return orders.filter((o) => {
+    const base = orders.length > 0 ? orders : INITIAL_ORDERS;
+    return base.filter((o) => {
       const matchStatus = orderStatusFilter === 'All' || o.status === orderStatusFilter;
       const matchQ = !q || (o.order_id || '').toLowerCase().includes(q) || (o.customer_name || '').toLowerCase().includes(q) || (o.items || '').toLowerCase().includes(q);
       return matchStatus && matchQ;
@@ -1579,8 +1580,8 @@ export default function AdminPortal({
                         <th className="py-2.5 px-2">Customer</th>
                         <th className="py-2.5 px-2">Phone</th>
                         <th className="py-2.5 px-2">Items</th>
-                        <th className="py-2.5 px-2">Total</th>
-                        <th className="py-2.5 px-2">ETA</th>
+                        <th className="py-2.5 px-2">Value</th>
+                        <th className="py-2.5 px-2">Notes</th>
                         <th className="py-2.5 px-2">Cancel Eligible</th>
                         <th className="py-2.5 px-2">Status</th>
                       </tr>
@@ -1592,8 +1593,11 @@ export default function AdminPortal({
                           <td className="py-3 px-2 text-[#D1D5DB]">{o.customer_name}</td>
                           <td className="py-3 px-2 text-[#9CA3AF] font-mono">{sysSettings.maskPhones ? `••••${o.phone_last4}` : o.phone_last4}</td>
                           <td className="py-3 px-2 text-[#D1D5DB]">{o.items}</td>
-                          <td className="py-3 px-2 font-semibold text-white tabular-nums">{formatINR(o.total)}</td>
-                          <td className="py-3 px-2 text-[#9CA3AF]">{o.est_delivery}</td>
+                          <td className="py-3 px-2">
+                            <div className="font-semibold text-white tabular-nums">{formatINR(o.total)}</div>
+                            <div className="text-[10.5px] text-[#9CA3AF]">{o.payment_type || 'Prepaid'}</div>
+                          </td>
+                          <td className="py-3 px-2 text-[#9CA3AF] max-w-[220px]">{o.notes || o.est_delivery}</td>
                           <td className="py-3 px-2">
                             {(() => {
                               const eligible = o.status === 'Processing';
