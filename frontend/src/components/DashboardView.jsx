@@ -108,7 +108,7 @@ export default function DashboardView({
             alt="Aura Skincare serum and moisturizer"
             className="pointer-events-none absolute inset-0 w-full h-full object-cover object-left opacity-95"
           />
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-[#15171E]/65 to-[#15171E]/95" />
+          <div className="pointer-events-none absolute inset-0 bg-[#0D0F15]/75 sm:bg-transparent sm:bg-gradient-to-r sm:from-transparent sm:via-[#15171E]/65 sm:to-[#15171E]/95" />
           <div className="pointer-events-none absolute -top-16 -left-16 w-72 h-72 rounded-full bg-purple-600/20 blur-3xl" />
           <div className="pointer-events-none absolute -bottom-20 -right-10 w-72 h-72 rounded-full bg-teal-500/15 blur-3xl" />
 
