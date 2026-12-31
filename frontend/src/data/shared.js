@@ -41,13 +41,6 @@ export const DEFAULT_AI_CONFIG = {
   closingScript: 'Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.'
 };
 
-export const STORE_PRODUCTS = [
-  { id: 'lumina-serum', name: 'Lumina Hyaluronic Serum', size: '30ml', price: 2499, stock: 142, category: 'Serums', tag: 'Radiance', accent: 'violet', shape: 'dropper' },
-  { id: 'velvet-cloud', name: 'Velvet Cloud Barrier Cream', size: '50ml', price: 1899, stock: 86, category: 'Moisturizers', tag: 'Barrier Repair', accent: 'teal', shape: 'jar' },
-  { id: 'hydra-mist', name: 'Hydra Mist Balancing Essence', size: '100ml', price: 1299, stock: 214, category: 'Mists', tag: 'Hydration', accent: 'indigo', shape: 'mist' },
-  { id: 'obsidian-oil', name: 'Obsidian Recovery Night Oil', size: '30ml', price: 2899, stock: 58, category: 'Oils', tag: 'Overnight', accent: 'lavender', shape: 'oil' }
-];
-
 export const readAiConfig = () => {
   try {
     const raw = localStorage.getItem(AI_CONFIG_KEY);

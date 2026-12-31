@@ -56,9 +56,9 @@ const RITUAL_STEPS = [
 ];
 
 const REVIEWS = [
-  { name: 'Ananya Deshmukh', role: 'Mumbai · Verified Buyer', quote: 'Lumina Serum completely transformed my skin texture in ten days. Plus, asking Aria about my delivery took literally five seconds.' },
-  { name: 'Rohan Kulkarni', role: 'Bengaluru · Verified Buyer', quote: 'The Velvet Cloud Cream feels weightless even in humid weather. Best packaging, clean ingredients, and zero hold-time support.' },
-  { name: 'Meera Nair', role: 'Pune · Verified Buyer', quote: 'I cancelled a duplicate order by voice at midnight through Aria and got my refund confirmation instantly. Unreal experience.' }
+  { name: 'Ananya Deshmukh', role: 'Mumbai · Verified Buyer', quote: 'Vitamin C Serum completely transformed my skin brightness in ten days. Plus, asking Aria about my delivery took literally seconds.' },
+  { name: 'Rohan Kulkarni', role: 'Bengaluru · Verified Buyer', quote: 'The Night Repair Cream feels weightless even in humid weather. Clean ingredients, and zero hold-time support.' },
+  { name: 'Meera Nair', role: 'Pune · Verified Buyer', quote: 'I cancelled a duplicate order by voice at midnight through Aria and got my confirmation right away. Effortless experience.' }
 ];
 
 const formatINR = (num) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(num);
@@ -190,6 +190,8 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
   const [category, setCategory] = useState('All');
   const [sizes, setSizes] = useState(() => Object.fromEntries(PRODUCTS.map((p) => [p.id, 0])));
   const [checkingOut, setCheckingOut] = useState(false);
+  const [phoneLast4, setPhoneLast4] = useState('');
+  const [checkoutError, setCheckoutError] = useState('');
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [scenario, setScenario] = useState(VOICE_SCENARIOS[0]);
   const [email, setEmail] = useState('');
@@ -202,6 +204,8 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
   const filtered = useMemo(() => (category === 'All' ? PRODUCTS : PRODUCTS.filter((p) => p.category === category)), [category]);
   const cartCount = useMemo(() => cart.reduce((a, b) => a + b.qty, 0), [cart]);
   const subtotal = useMemo(() => cart.reduce((a, b) => a + b.price * b.qty, 0), [cart]);
+  const shippingFee = subtotal > 0 && subtotal < 499 ? 50 : 0;
+  const orderTotal = subtotal + shippingFee;
 
   const scrollTo = (id) => {
     setMobileMenuOpen(false);
@@ -221,6 +225,12 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
 
   const handleCheckout = async () => {
     if (!cart.length || checkingOut) return;
+    const digits = phoneLast4.replace(/\D/g, '').slice(-4);
+    if (digits.length !== 4) {
+      setCheckoutError('Please enter the last 4 digits of your phone number.');
+      return;
+    }
+    setCheckoutError('');
     setCheckingOut(true);
     const maxNum = orders.reduce((acc, o) => {
       const m = String(o.order_id || '').match(/(\d+)$/);
@@ -229,11 +239,11 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
     const orderId = `ORD-${maxNum + 1}`;
     const newOrder = {
       order_id: orderId,
-      phone_last4: '0000',
+      phone_last4: digits,
       customer_name: user?.name || 'Guest Customer',
       items: cart.map((it) => `${it.name}${it.qty > 1 ? ` x${it.qty}` : ''}`).join(', '),
-      total: subtotal,
-      payment_type: subtotal > 2500 ? 'Prepaid' : 'COD',
+      total: orderTotal,
+      payment_type: orderTotal > 2500 ? 'Prepaid' : 'COD',
       status: 'Processing',
       est_delivery: 'Expected in 3–5 business days',
       tracking: null,
@@ -248,13 +258,15 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
       const saved = res.ok ? await res.json() : newOrder;
       onOrderCreated?.(saved);
       setCart([]);
+      setPhoneLast4('');
       setCartOpen(false);
-      onNotify?.(`Order ${saved.order_id} placed! Track it anytime with ARIA (last 4: 0000).`);
+      onNotify?.(`Order ${saved.order_id} placed! Track it anytime with ARIA (last 4: ${digits}).`);
     } catch {
       onOrderCreated?.(newOrder);
       setCart([]);
+      setPhoneLast4('');
       setCartOpen(false);
-      onNotify?.(`Order ${orderId} saved locally! Track it with ARIA.`);
+      onNotify?.(`Order ${orderId} saved locally! Track it with ARIA (last 4: ${digits}).`);
     } finally {
       setCheckingOut(false);
     }
@@ -360,7 +372,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
           <div className="flex flex-wrap items-center gap-6 pt-2 text-[12.5px] text-[#9CA3AF]">
             <span className="flex items-center gap-1.5"><Star className="w-4 h-4 text-amber-300 fill-amber-300" /><strong className="text-white tabular-nums">4.9★</strong> Rating</span>
             <span className="flex items-center gap-1.5"><PhoneCall className="w-4 h-4 text-[#C084FC]" />24/7 Voice Care</span>
-            <span className="flex items-center gap-1.5"><Truck className="w-4 h-4 text-[#5EEAD4]" />Free Delivery</span>
+            <span className="flex items-center gap-1.5"><Truck className="w-4 h-4 text-[#5EEAD4]" />Free Delivery on ₹499+</span>
           </div>
         </div>
 
@@ -476,7 +488,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
           <div className="lg:col-span-7 bg-[#1A1C24] border border-white/[0.08] rounded-2xl p-5 space-y-3">
             <div className="flex justify-between text-[11.5px] text-[#9CA3AF] border-b border-white/[0.07] pb-2.5">
               <span className="flex items-center gap-2 text-white font-medium"><span className="w-2 h-2 rounded-full bg-[#2DD4BF] animate-pulse" />ARIA Live Preview</span>
-              <span className="tabular-nums">Latency: 120ms</span>
+              <span className="tabular-nums">Target &lt; 2s response</span>
             </div>
             <MiniWaveCanvas />
             <div className="space-y-2 text-[12.5px]">
@@ -529,7 +541,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
 
         <div className="bg-[#15171E] border border-white/[0.08] rounded-2xl p-7 text-center max-w-xl mx-auto">
           <h3 className="text-[21px] font-semibold text-white">Join the Aura ritual list</h3>
-          <p className="text-[12.5px] text-[#9CA3AF] mt-1">Get early drops and ₹300 off your first order.</p>
+          <p className="text-[12.5px] text-[#9CA3AF] mt-1">Get skincare tips &amp; updates.</p>
           {subscribed ? (
             <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-200 text-[12.5px]"><CheckCircle2 className="w-4 h-4" />Subscribed! Check your inbox.</div>
           ) : (
@@ -604,8 +616,27 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
             </div>
             {cart.length > 0 && (
               <div className="pt-4 border-t border-white/[0.08] space-y-3">
-                <div className="flex justify-between text-[14px]"><span className="text-[#9CA3AF]">Subtotal</span><span className="text-white font-semibold tabular-nums">{formatINR(subtotal)}</span></div>
-                <button type="button" disabled={checkingOut} onClick={handleCheckout} className="w-full h-11 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[13.5px] font-semibold disabled:opacity-50 cursor-pointer">{checkingOut ? 'Placing order...' : `Checkout · ${formatINR(subtotal)}`}</button>
+                <div>
+                  <label htmlFor="checkout-phone4" className="block text-[11.5px] text-[#9CA3AF] mb-1">Last 4 digits of phone (for Aria order verification)</label>
+                  <input
+                    id="checkout-phone4"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    required
+                    value={phoneLast4}
+                    onChange={(e) => { setPhoneLast4(e.target.value.replace(/\D/g, '').slice(0, 4)); setCheckoutError(''); }}
+                    placeholder="e.g. 4321"
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#101217] border border-white/[0.1] text-[13px] text-white placeholder-[#6B7280] tabular-nums focus:outline-none focus:border-purple-500/50"
+                  />
+                  {checkoutError && <p className="text-[11px] text-rose-300 mt-1">{checkoutError}</p>}
+                </div>
+                <div className="space-y-1 text-[13px]">
+                  <div className="flex justify-between"><span className="text-[#9CA3AF]">Subtotal</span><span className="text-[#D1D5DB] tabular-nums">{formatINR(subtotal)}</span></div>
+                  <div className="flex justify-between"><span className="text-[#9CA3AF]">Shipping</span><span className={shippingFee === 0 ? 'text-emerald-300' : 'text-[#D1D5DB] tabular-nums'}>{shippingFee === 0 ? 'Free' : formatINR(shippingFee)}</span></div>
+                  <div className="flex justify-between text-[14px] pt-1 border-t border-white/[0.06]"><span className="text-[#9CA3AF]">Total</span><span className="text-white font-semibold tabular-nums">{formatINR(orderTotal)}</span></div>
+                </div>
+                <button type="button" disabled={checkingOut || phoneLast4.length !== 4} onClick={handleCheckout} className="w-full h-11 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[13.5px] font-semibold disabled:opacity-50 cursor-pointer">{checkingOut ? 'Placing order...' : `Checkout · ${formatINR(orderTotal)}`}</button>
               </div>
             )}
           </div>
