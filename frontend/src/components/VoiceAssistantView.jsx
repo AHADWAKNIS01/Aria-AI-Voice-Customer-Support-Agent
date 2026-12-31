@@ -328,12 +328,16 @@ export default function VoiceAssistantView({
       ttsSourceRef.current = null;
     }
     if (playbackRef.current) {
-      try {
-        playbackRef.current.pause();
-        playbackRef.current.currentTime = 0;
-        if (playbackRef.current.src?.startsWith('blob:')) URL.revokeObjectURL(playbackRef.current.src);
-      } catch {}
+      const a = playbackRef.current;
       playbackRef.current = null;
+      try {
+        a.onended = null;
+        a.onerror = null;
+        a.pause();
+        a.currentTime = 0;
+        if (a.src?.startsWith('blob:')) URL.revokeObjectURL(a.src);
+        a.src = '';
+      } catch {}
     }
   }, []);
 
@@ -899,7 +903,7 @@ export default function VoiceAssistantView({
 
   const handleStartCall = useCallback(async (initialTopic, initialPrompt = null) => {
     stopAudioPipeline();
-    const newCallId = `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
+    const newCallId = `CALL-${Date.now().toString(36).toUpperCase()}-${(crypto.randomUUID?.().slice(0, 4) ?? Math.random().toString(36).slice(2, 6)).toUpperCase()}`;
     setCallId(newCallId);
     callIdRef.current = newCallId;
     setCallDurationSec(0);

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import heroProductImg from '../assets/hero-product.jpg';
 import { CATALOG_PRODUCTS } from '../data/catalog.js';
+import { computeCallMetrics } from '../data/shared.js';
 
 const SUPPORT_TOPICS = {
   product: {
@@ -75,17 +76,12 @@ export default function DashboardView({
   const [activeModal, setActiveModal] = useState(null);
 
   const stats = useMemo(() => {
-    const totalCalls = calls.length;
+    const { total: totalCalls, resolutionRate } = computeCallMetrics(calls);
     if (totalCalls === 0) {
       return { totalCalls: 0, timeSavedMin: 0, resolutionRate: 0 };
     }
     const totalSeconds = calls.reduce((acc, c) => acc + (Number(c.durationSec) || 0), 0);
     const timeSavedMin = totalSeconds > 0 ? Math.round(totalSeconds / 60) : 0;
-    const resolvedCount = calls.filter((c) => {
-      if (c.resolution_status) return c.resolution_status === 'RESOLVED';
-      return !c.handed_off_to_human && (c.status || '').toLowerCase() === 'completed';
-    }).length;
-    const resolutionRate = Math.round((resolvedCount / totalCalls) * 100);
     return { totalCalls, timeSavedMin, resolutionRate };
   }, [calls]);
 

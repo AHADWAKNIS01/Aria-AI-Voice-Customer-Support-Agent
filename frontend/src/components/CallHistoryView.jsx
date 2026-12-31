@@ -11,6 +11,7 @@ import {
   Check,
   Loader2
 } from 'lucide-react';
+import { computeCallMetrics } from '../data/shared.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -225,17 +226,17 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
 
   // KPI metrics derived from live calls array
   const metrics = useMemo(() => {
-    const total = calls.length;
+    const { total, resolved, resolutionRate } = computeCallMetrics(calls);
     const sumSec = calls.reduce((acc, c) => acc + (c.durationSec || 0), 0);
     const avgSec = total ? sumSec / total : 0;
     const positive = calls.filter(
       (c) => (c.sentiment || 'Positive').toLowerCase() === 'positive'
     ).length;
-    const resolved = calls.filter((c) => c.resolution_status === 'RESOLVED').length;
     return {
       total,
+      resolved,
       avgDuration: formatTime(avgSec),
-      resolutionPct: total ? ((resolved / total) * 100).toFixed(1) : '0.0',
+      resolutionPct: resolutionRate.toFixed(1),
       positivePct: total ? ((positive / total) * 100).toFixed(1) : '0.0'
     };
   }, [calls]);
@@ -412,8 +413,8 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
             <span className="text-[24px] font-semibold text-[#F3F4F6] tabular-nums leading-none">
               {metrics.resolutionPct}%
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10.5px] font-medium">
-              +3.1%
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[10.5px] font-medium tabular-nums">
+              {metrics.resolved}/{metrics.total} resolved
             </span>
           </div>
         </div>

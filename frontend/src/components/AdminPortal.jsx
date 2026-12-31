@@ -49,7 +49,8 @@ import {
   CALLS_KEY,
   VOICES,
   LANGUAGES,
-  DEFAULT_AI_CONFIG
+  DEFAULT_AI_CONFIG,
+  computeCallMetrics
 } from '../data/shared.js';
 import { CATALOG_PRODUCTS } from '../data/catalog.js';
 
@@ -1001,12 +1002,15 @@ export default function AdminPortal({
           {activePage === 'dashboard' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                {[
-                  { label: 'Recorded Calls', value: String(calls.length), delta: 'Live', icon: PhoneCall },
-                  { label: 'AI Resolution Rate', value: `${calls.length ? Math.round((calls.filter((c) => c.resolution_status === 'RESOLVED').length / calls.length) * 100) : 0}%`, delta: 'Live', icon: Sparkles },
-                  { label: 'Avg. Handle Time', value: avgDuration, delta: 'Live', icon: Clock },
-                  { label: 'Positive Sentiment', value: `${sentimentStats.posPct}%`, delta: `${orders.length} Orders`, icon: TrendingUp }
-                ].map((kpi) => {
+                {(() => {
+                  const cm = computeCallMetrics(calls);
+                  return [
+                    { label: 'Recorded Calls', value: String(cm.total), delta: 'Live', icon: PhoneCall },
+                    { label: 'AI Resolution Rate', value: `${cm.resolutionRate}%`, delta: `${cm.resolved}/${cm.total}`, icon: Sparkles },
+                    { label: 'Avg. Handle Time', value: avgDuration, delta: 'Live', icon: Clock },
+                    { label: 'Positive Sentiment', value: `${sentimentStats.posPct}%`, delta: `${orders.length} Orders`, icon: TrendingUp }
+                  ];
+                })().map((kpi) => {
                   const Icon = kpi.icon;
                   return (
                     <div key={kpi.label} className="aria-glass rounded-2xl p-4 flex flex-col justify-between gap-2">

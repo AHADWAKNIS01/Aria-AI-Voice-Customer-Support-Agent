@@ -41,6 +41,15 @@ export const DEFAULT_AI_CONFIG = {
   closingScript: 'Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.'
 };
 
+export const computeCallMetrics = (calls = []) => {
+  const list = Array.isArray(calls) ? calls : [];
+  const total = list.length;
+  const resolved = list.filter((c) => c?.resolution_status === 'RESOLVED').length;
+  const handoffs = list.filter((c) => Boolean(c?.handed_off_to_human)).length;
+  const resolutionRate = total ? Math.round((resolved / total) * 100) : 0;
+  return { total, resolved, resolutionRate, handoffs };
+};
+
 export const readAiConfig = () => {
   try {
     const raw = localStorage.getItem(AI_CONFIG_KEY);
