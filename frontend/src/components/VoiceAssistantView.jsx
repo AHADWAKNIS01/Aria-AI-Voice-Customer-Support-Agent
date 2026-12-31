@@ -18,8 +18,7 @@ import {
   Terminal,
   RotateCcw,
   Clock,
-  Copy,
-  Check
+  Loader2
 } from 'lucide-react';
 
 import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
@@ -38,8 +37,11 @@ const STEPPER_STAGES = [
   { id: 'saved', label: 'Saved' }
 ];
 
-const VAD_START_RMS = 0.032;
-const VAD_BARGE_RMS = 0.055;
+const MIC_PRESETS = {
+  Quiet: { start: 0.022, barge: 0.042 },
+  Normal: { start: 0.032, barge: 0.055 },
+  Loud: { start: 0.055, barge: 0.085 }
+};
 const VAD_BARGE_FRAMES = 3;
 const VAD_END_SILENCE_MS = 1050;
 const VAD_MIN_SPEECH_MS = 320;
@@ -163,7 +165,7 @@ const WaveformCanvas = ({ isActive, mode = 'aria' }) => {
         ctx.lineWidth = layer.lw;
         ctx.lineCap = 'round';
         ctx.shadowColor = `rgba(${palette.c2}, 0.5)`;
-        ctx.shadowBlur = layer.blur;
+        ctx.shadowBlur = isActive ? layer.blur : 0;
         for (let i = 0; i <= 84; i++) {
           const t = i / 84;
           const x = t * width;
@@ -199,16 +201,17 @@ const WaveformCanvas = ({ isActive, mode = 'aria' }) => {
         ctx.save();
         ctx.fillStyle = grad;
         ctx.shadowColor = `rgba(${palette.c2}, 0.7)`;
-        ctx.shadowBlur = dist < 0.45 ? 12 : 4;
+        ctx.shadowBlur = isActive && dist < 0.45 ? 12 : 0;
         fillRoundedRect(ctx, x - barW / 2, y, barW, barH, barW / 2);
         ctx.restore();
       }
-      animRef.current = requestAnimationFrame(draw);
+      if (isActive) animRef.current = requestAnimationFrame(draw);
     };
-    animRef.current = requestAnimationFrame(draw);
+    draw();
 
     return () => {
       if (animRef.current) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
       if (ro) ro.disconnect();
       else window.removeEventListener('resize', updateSize);
     };
@@ -251,7 +254,8 @@ export default function VoiceAssistantView({
   const [toolTrace, setToolTrace] = useState([]);
   const [lastLatency, setLastLatency] = useState(null);
   const [lastAudioUrl, setLastAudioUrl] = useState(null);
-  const [copiedId, setCopiedId] = useState(null);
+  const [isSavingCall, setIsSavingCall] = useState(false);
+  const [micSensitivity, setMicSensitivity] = useState('Normal');
   const [resettingDemo, setResettingDemo] = useState(false);
 
   const callActive = !['idle', 'ended', 'transferred', 'saved'].includes(callPhase);
@@ -270,6 +274,21 @@ export default function VoiceAssistantView({
   const callIdRef = useRef(null);
   const callDurationRef = useRef(0);
   const callStartMsRef = useRef(0);
+  const vadThresholdsRef = useRef(MIC_PRESETS.Normal);
+
+  useEffect(() => {
+    vadThresholdsRef.current = MIC_PRESETS[micSensitivity] || MIC_PRESETS.Normal;
+  }, [micSensitivity]);
+
+  useEffect(() => {
+    if (!isSavingCall) return undefined;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isSavingCall]);
 
   const streamRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -641,65 +660,70 @@ export default function VoiceAssistantView({
       action_items: actionItems
     };
 
-    // 1. Create the call row FIRST so subsequent audio upload can update audio_url
-    const authHeaders = await getAuthHeaders();
+    setIsSavingCall(true);
     try {
-      const saveRes = await fetch(`${API_BASE}/api/calls`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify(apiPayload)
-      });
-      if (!saveRes.ok) console.warn(`POST /api/calls failed (${saveRes.status})`);
-    } catch (err) {
-      console.warn('POST /api/calls error:', err);
-    }
-
-    // 2. Verify non-empty recording blob and upload to /api/calls/{call_id}/audio
-    let audioUrl = null;
-    if (!recordedBlob || recordedBlob.size === 0) {
-      const msg = `Recording for ${code} was empty (0 bytes); audio was not uploaded.`;
-      console.warn(msg);
-      setErrorBanner(msg);
-    } else {
+      // 1. Create the call row FIRST so subsequent audio upload can update audio_url
+      const authHeaders = await getAuthHeaders();
       try {
-        const fd = new FormData();
-        fd.append('file', recordedBlob, `${code}.webm`);
-        const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
+        const saveRes = await fetch(`${API_BASE}/api/calls`, {
           method: 'POST',
-          headers: authHeaders,
-          body: fd
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify(apiPayload)
         });
-        if (!upRes.ok) {
-          const detail = await upRes.text().catch(() => '');
-          throw new Error(`HTTP ${upRes.status} ${detail}`.trim());
-        }
-        const upData = await upRes.json();
-        if (upData.audio_url) {
-          audioUrl = upData.audio_url.startsWith('http') ? upData.audio_url : `${API_BASE}${upData.audio_url}`;
-        } else {
-          throw new Error('Server returned no audio_url');
-        }
+        if (!saveRes.ok) console.warn(`POST /api/calls failed (${saveRes.status})`);
       } catch (err) {
-        const msg = `Recording upload failed for ${code}: ${err.message}`;
+        console.warn('POST /api/calls error:', err);
+      }
+
+      // 2. Verify non-empty recording blob and upload to /api/calls/{call_id}/audio
+      let audioUrl = null;
+      if (!recordedBlob || recordedBlob.size === 0) {
+        const msg = `Recording for ${code} was empty (0 bytes); audio was not uploaded.`;
         console.warn(msg);
         setErrorBanner(msg);
+      } else {
+        try {
+          const fd = new FormData();
+          fd.append('file', recordedBlob, `${code}.webm`);
+          const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: fd
+          });
+          if (!upRes.ok) {
+            const detail = await upRes.text().catch(() => '');
+            throw new Error(`HTTP ${upRes.status} ${detail}`.trim());
+          }
+          const upData = await upRes.json();
+          if (upData.audio_url) {
+            audioUrl = upData.audio_url.startsWith('http') ? upData.audio_url : `${API_BASE}${upData.audio_url}`;
+          } else {
+            throw new Error('Server returned no audio_url');
+          }
+        } catch (err) {
+          const msg = `Recording upload failed for ${code}: ${err.message}`;
+          console.warn(msg);
+          setErrorBanner(msg);
+        }
       }
-    }
 
-    // 3. Merge returned audio_url into record, React state, localStorage, and onSaveCall BEFORE finishing
-    if (audioUrl) {
-      record.audio_url = audioUrl;
-      setLastAudioUrl(audioUrl);
-      try {
-        const cache = JSON.parse(localStorage.getItem('aria_call_audio_v1') || '{}');
-        cache[code] = audioUrl;
-        localStorage.setItem('aria_call_audio_v1', JSON.stringify(cache));
-      } catch (err) {
-        console.warn('Failed to persist audio_url in localStorage:', err);
+      // 3. Merge returned audio_url into record, React state, localStorage, and onSaveCall BEFORE finishing
+      if (audioUrl) {
+        record.audio_url = audioUrl;
+        setLastAudioUrl(audioUrl);
+        try {
+          const cache = JSON.parse(localStorage.getItem('aria_call_audio_v1') || '{}');
+          cache[code] = audioUrl;
+          localStorage.setItem('aria_call_audio_v1', JSON.stringify(cache));
+        } catch (err) {
+          console.warn('Failed to persist audio_url in localStorage:', err);
+        }
       }
+      onSaveCall(record);
+      onClearInitialContext?.();
+    } finally {
+      setIsSavingCall(false);
     }
-    onSaveCall(record);
-    onClearInitialContext?.();
   }, [onSaveCall, onClearInitialContext, setStatus, stopAndBuildRecording, stopAudioPipeline, user]);
 
   const sendTurn = useCallback(async ({ audioBlob = null, textOverride = null }) => {
@@ -716,7 +740,13 @@ export default function VoiceAssistantView({
 
     const form = new FormData();
     form.append('call_id', callIdRef.current || 'CALL-LIVE');
-    form.append('history', JSON.stringify(transcriptRef.current));
+    const trimmedHistory = transcriptRef.current
+      .filter((m) => {
+        const spk = String(m.speaker || '').toLowerCase();
+        return spk === 'customer' || spk === 'user' || spk === 'aria' || spk === 'ai' || spk === 'assistant';
+      })
+      .slice(-12);
+    form.append('history', JSON.stringify(trimmedHistory));
     form.append('voice_settings', JSON.stringify(mapVoiceSettings(aiConfigRef.current)));
     if (textOverride) {
       form.append('text_override', textOverride);
@@ -966,7 +996,7 @@ export default function VoiceAssistantView({
 
         // Barge-in when Aria is speaking
         if (voiceStatusRef.current === 'Speaking') {
-          if (rms > VAD_BARGE_RMS) {
+          if (rms > vadThresholdsRef.current.barge) {
             bargeFramesRef.current += 1;
             if (bargeFramesRef.current >= VAD_BARGE_FRAMES) {
               bargeFramesRef.current = 0;
@@ -982,7 +1012,7 @@ export default function VoiceAssistantView({
         if (voiceStatusRef.current !== 'Listening') return;
 
         // Detect utterance start/end ignoring light background noise
-        if (rms > VAD_START_RMS) {
+        if (rms > vadThresholdsRef.current.start) {
           lastLoudAtRef.current = Date.now();
           silenceDeadlineRef.current = Date.now() + SILENCE_MS;
           if (!isRecordingSpeechRef.current) startUtteranceRecording();
@@ -1202,12 +1232,6 @@ export default function VoiceAssistantView({
     sendTurn({ textOverride: text });
   };
 
-  const handleCopy = (val, id) => {
-    try { navigator.clipboard?.writeText(val); } catch {}
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1400);
-  };
-
   const stepIdx = useMemo(() => {
     const map = { idle: 0, greeting: 1, issue: 1, verify: 1, lookup: 1, response: 2, confirm_cancel: 2, action_done: 2, ended: 3, transferred: 3, saved: 3 };
     return map[callPhase] ?? 0;
@@ -1259,6 +1283,13 @@ export default function VoiceAssistantView({
         </div>
       )}
 
+      {isSavingCall && (
+        <div className="bg-purple-500/15 border border-purple-400/35 text-purple-200 rounded-xl px-4 py-2 text-[12px] flex items-center gap-2 shrink-0">
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+          <span>Saving call recording... please keep this tab open.</span>
+        </div>
+      )}
+
       {errorBanner && (
         <div className="bg-rose-500/15 border border-rose-400/40 text-rose-200 rounded-xl px-4 py-2.5 text-[12.5px] flex items-center justify-between gap-3 shrink-0">
           <span className="flex items-center gap-2">
@@ -1287,11 +1318,12 @@ export default function VoiceAssistantView({
               <div className="flex flex-wrap items-center justify-center gap-3 mt-5">
                 <button
                   type="button"
+                  disabled={isSavingCall}
                   onClick={() => handleStartCall()}
-                  className="px-7 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 text-white text-[14px] font-medium flex items-center gap-2 shadow-[0_0_24px_rgba(168,85,247,0.4)] cursor-pointer"
+                  className="px-7 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[14px] font-medium flex items-center gap-2 shadow-[0_0_24px_rgba(168,85,247,0.4)] cursor-pointer"
                 >
-                  <Phone className="w-4 h-4" />
-                  <span>{callPhase === 'idle' ? 'Start Call' : 'Start New Call'}</span>
+                  {isSavingCall ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
+                  <span>{isSavingCall ? 'Saving...' : callPhase === 'idle' ? 'Start Call' : 'Start New Call'}</span>
                 </button>
                 <button
                   type="button"
@@ -1464,6 +1496,21 @@ export default function VoiceAssistantView({
               <div className="flex justify-between">
                 <span className="text-[#9CA3AF]">Duration:</span>
                 <span className="text-[#F3F4F6] tabular-nums">{formatTime(callDurationSec)}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[#9CA3AF]">Mic Sensitivity:</span>
+                <div className="inline-flex rounded-lg bg-[#101217] border border-white/[0.08] p-0.5 gap-0.5">
+                  {Object.keys(MIC_PRESETS).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setMicSensitivity(preset)}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-medium cursor-pointer transition-colors ${micSensitivity === preset ? 'bg-purple-600 text-white' : 'text-[#9CA3AF] hover:text-white'}`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </section>
