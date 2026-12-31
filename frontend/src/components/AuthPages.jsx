@@ -130,8 +130,43 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
   const [done, setDone] = useState(false);
   const [needsConfirm, setNeedsConfirm] = useState(false);
   const [error, setError] = useState('');
+  const [recoveryMode, setRecoveryMode] = useState(() =>
+    typeof window !== 'undefined' && /type=recovery/.test(window.location.hash || '')
+  );
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmNewPwd, setConfirmNewPwd] = useState('');
   const [resetCooldown, startResetCooldown] = useCooldown(0);
   const [resendCooldown, startResendCooldown] = useCooldown(0);
+
+  useEffect(() => {
+    if (!supabase) return undefined;
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') setRecoveryMode(true);
+    });
+    return () => sub?.subscription?.unsubscribe();
+  }, []);
+
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!supabase) { setError('Supabase auth not configured.'); return; }
+    if (newPwd.length < 8) { setError('Password must be at least 8 characters.'); return; }
+    if (newPwd !== confirmNewPwd) { setError('Passwords do not match.'); return; }
+    setLoading(true);
+    try {
+      const { error: updErr } = await supabase.auth.updateUser({ password: newPwd });
+      if (updErr) throw updErr;
+      setRecoveryMode(false);
+      setNewPwd('');
+      setConfirmNewPwd('');
+      if (window.location.hash) window.history.replaceState({}, '', window.location.pathname + window.location.search);
+      onNotify?.('Password updated! You can now sign in.');
+    } catch (err) {
+      setError(formatAuthError(err, 'Could not update password.'));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleRememberChange = (checked) => {
     setRemember(checked);
@@ -185,9 +220,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
         };
         setTimeout(() => onSuccess(user, remember), 300);
       } else {
-        setDone(true);
-        const user = { name: email.split('@')[0].replace(/[._-]/g, ' '), email, goal: 'Radiance' };
-        setTimeout(() => onSuccess(user, remember), 300);
+        setError('Supabase auth not configured.');
       }
     } catch (err) {
       if (err?.code === 'email_not_confirmed' || /not\s*confirmed/i.test(err?.message || '')) {
@@ -225,7 +258,29 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
             <ArrowLeft className="w-4 h-4" />Back to Home
           </button>
 
-          {forgot ? (
+          {recoveryMode ? (
+            <form noValidate onSubmit={handleUpdatePassword} className="space-y-4">
+              <div>
+                <h2 className="text-[26px] font-semibold text-white">Set new password</h2>
+                <p className="text-[13px] text-[#9CA3AF] mt-1">Enter a new password for your account.</p>
+              </div>
+              {error && <div className="rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px]">{error}</div>}
+              <FloatingInput
+                id="rec-pwd"
+                label="New password"
+                type={showPwd ? 'text' : 'password'}
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+                icon={Lock}
+                rightSlot={<button type="button" onClick={() => setShowPwd((v) => !v)} className="text-[#9CA3AF] hover:text-white cursor-pointer">{showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}</button>}
+              />
+              <FloatingInput id="rec-confirm" label="Confirm new password" type={showPwd ? 'text' : 'password'} value={confirmNewPwd} onChange={(e) => setConfirmNewPwd(e.target.value)} icon={Lock} valid={confirmNewPwd.length > 0 && confirmNewPwd === newPwd} />
+              <button type="submit" disabled={loading} className="w-full h-11 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[14px] font-semibold text-white flex items-center justify-center gap-2 cursor-pointer">
+                {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Update Password'}
+              </button>
+              <button type="button" onClick={() => { setRecoveryMode(false); setError(''); }} className="text-[12.5px] text-[#C084FC] hover:underline cursor-pointer">← Back to Sign In</button>
+            </form>
+          ) : forgot ? (
             <div className="space-y-4">
               <div>
                 <h2 className="text-[26px] font-semibold text-white">Reset password</h2>
@@ -245,7 +300,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                       setError('');
                       if (supabase) {
                         const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim(), {
-                          redirectTo: `${window.location.origin}/login`
+                          redirectTo: `${window.location.origin}/admin/login`
                         });
                         if (resetErr) { setError(formatAuthError(resetErr, 'Could not resend email.')); return; }
                       }
@@ -264,7 +319,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                   if (!EMAIL_RE.test(resetEmail.trim())) { setError('Please enter a valid email address.'); return; }
                   if (supabase) {
                     const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim(), {
-                      redirectTo: `${window.location.origin}/login`
+                      redirectTo: `${window.location.origin}/admin/login`
                     });
                     if (resetErr) { setError(formatAuthError(resetErr, 'Could not send reset email.')); return; }
                   }

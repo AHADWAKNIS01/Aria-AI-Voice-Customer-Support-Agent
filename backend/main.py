@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -9,8 +10,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -275,8 +277,52 @@ def api_get_orders() -> list[dict[str, Any]]:
     return store.list_orders()
 
 
+async def _require_admin(request: Request) -> None:
+    admin_key = os.getenv("ADMIN_API_KEY", "").strip()
+    sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    sb_service = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not admin_key and not (sb_url and sb_service):
+        return
+
+    req_key = request.headers.get("X-Admin-Key", "").strip()
+    if admin_key and req_key and hmac.compare_digest(req_key, admin_key):
+        return
+
+    auth = request.headers.get("Authorization", "").strip()
+    if auth.lower().startswith("bearer ") and sb_url and sb_service:
+        token = auth[7:].strip()
+        if token:
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    res = await client.get(
+                        f"{sb_url}/auth/v1/user",
+                        headers={"apikey": sb_service, "Authorization": f"Bearer {token}"},
+                    )
+                if res.status_code == 200:
+                    user = res.json()
+                    role = (user.get("app_metadata") or {}).get("role")
+                    email = str(user.get("email") or "").strip().lower()
+                    allowed_emails = {
+                        e.strip().lower()
+                        for e in os.getenv("ADMIN_EMAILS", "").split(",")
+                        if e.strip()
+                    }
+                    if role == "admin" or (email and email in allowed_emails):
+                        return
+                    raise HTTPException(status_code=403, detail="Admin access required")
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+
+    raise HTTPException(status_code=401, detail="Admin authentication required")
+
+
 @app.post("/api/orders")
-def api_post_order(order: dict[str, Any]) -> dict[str, Any]:
+async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, Any]:
+    oid = str(order.get("order_id", "")).strip().upper()
+    if oid and store.get_order(oid):
+        await _require_admin(request)
     try:
         return store.upsert_order(order)
     except ValueError as exc:
@@ -284,7 +330,9 @@ def api_post_order(order: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/demo/reset")
-def api_demo_reset(reset_calls: bool = False) -> dict[str, Any]:
+async def api_demo_reset(request: Request, reset_calls: bool = False) -> dict[str, Any]:
+    if reset_calls:
+        await _require_admin(request)
     orders = store.reset_demo_data(reset_calls=reset_calls)
     return {"ok": True, "orders": orders, "calls_reset": reset_calls}
 
@@ -381,5 +429,6 @@ def api_get_settings() -> dict[str, Any]:
 
 
 @app.put("/api/settings")
-def api_put_settings(settings: dict[str, Any]) -> dict[str, Any]:
+async def api_put_settings(settings: dict[str, Any], request: Request) -> dict[str, Any]:
+    await _require_admin(request)
     return store.save_settings(settings)

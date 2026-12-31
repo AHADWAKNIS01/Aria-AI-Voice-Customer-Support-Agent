@@ -311,9 +311,14 @@ export default function App() {
     const resolved = typeof nextCfg === 'function' ? nextCfg(aiConfig) : nextCfg;
     setAiConfig(resolved);
     try {
+      const headers = { 'Content-Type': 'application/json' };
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+      }
       await fetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           speed: resolved.speed,
           tone: resolved.tone,
@@ -334,7 +339,7 @@ export default function App() {
         })
       });
     } catch {}
-    if (supabase && user?.role === 'admin') {
+    if (supabase && isAdminUser(user)) {
       await supabase.from('ai_config').update(aiConfigToRow(resolved)).eq('id', 1);
     }
   };
@@ -451,7 +456,12 @@ export default function App() {
           onLogout={handleLogout}
           onResetAllData={async () => {
             try {
-              const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST' });
+              const headers = {};
+              if (supabase) {
+                const { data } = await supabase.auth.getSession();
+                if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+              }
+              const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST', headers });
               if (res.ok) {
                 const data = await res.json();
                 if (Array.isArray(data.orders)) setOrders(data.orders);
