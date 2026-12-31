@@ -15,8 +15,9 @@ import {
 import heroProductImg from '../assets/hero-product.jpg';
 import { supabase } from '../lib/supabase.js';
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RATE_LIMIT_MSG =
-  'Email limit reached (2/hr on Supabase free sender). Disable Confirm email in Supabase for testing, or sign in with an existing account.';
+  'Too many email requests. Please wait a few minutes and try again.';
 
 const formatAuthError = (err, fallback) => {
   const code = err?.code || '';
@@ -26,6 +27,9 @@ const formatAuthError = (err, fallback) => {
     err?.status === 429 ||
     /rate\s*limit|over_email_send_rate_limit|too many requests/i.test(msg)
   ) {
+    if (import.meta.env.DEV) {
+      console.warn('Supabase email rate limit reached; disable Confirm email in Supabase for local testing.');
+    }
     return RATE_LIMIT_MSG;
   }
   return msg || fallback;
@@ -109,7 +113,8 @@ const ProductShowcasePanel = ({ eyebrow, title, subtitle, alignRight = false }) 
 
 const REMEMBER_EMAIL_KEY = 'aria_remember_email';
 
-export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, onSkipAuthDev }) {
+export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, onSkipAuthDev, isAdminRoute }) {
+  const isAdminMode = isAdminRoute ?? (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin'));
   const [email, setEmail] = useState(() => {
     try { return localStorage.getItem(REMEMBER_EMAIL_KEY) || ''; } catch { return ''; }
   });
@@ -156,7 +161,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
     e.preventDefault();
     setError('');
     setNeedsConfirm(false);
-    if (!email.includes('@') || password.length < 4) {
+    if (!EMAIL_RE.test(email.trim()) || password.length < 4) {
       setError('Please enter a valid email and password.');
       return;
     }
@@ -175,7 +180,8 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
           id: data.user.id,
           name: meta.full_name || email.split('@')[0].replace(/[._-]/g, ' '),
           email: data.user.email,
-          goal: meta.skin_goal || 'Radiance'
+          goal: meta.skin_goal || 'Radiance',
+          app_metadata: data.user.app_metadata || {}
         };
         setTimeout(() => onSuccess(user, remember), 300);
       } else {
@@ -238,7 +244,9 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                     onClick={async () => {
                       setError('');
                       if (supabase) {
-                        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim());
+                        const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim(), {
+                          redirectTo: `${window.location.origin}/login`
+                        });
                         if (resetErr) { setError(formatAuthError(resetErr, 'Could not resend email.')); return; }
                       }
                       startResetCooldown();
@@ -253,9 +261,11 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                 <form noValidate onSubmit={async (e) => {
                   e.preventDefault();
                   setError('');
-                  if (!resetEmail.includes('@')) { setError('Please enter a valid email address.'); return; }
+                  if (!EMAIL_RE.test(resetEmail.trim())) { setError('Please enter a valid email address.'); return; }
                   if (supabase) {
-                    const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim());
+                    const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim(), {
+                      redirectTo: `${window.location.origin}/login`
+                    });
                     if (resetErr) { setError(formatAuthError(resetErr, 'Could not send reset email.')); return; }
                   }
                   startResetCooldown();
@@ -263,17 +273,17 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                   onNotify?.('Password reset link sent.');
                 }} className="space-y-4">
                   {error && <div className="rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px]">{error}</div>}
-                  <FloatingInput id="rst-email" label="Email address" type="email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} icon={Mail} valid={resetEmail.includes('@')} />
+                  <FloatingInput id="rst-email" label="Email address" type="email" value={resetEmail} onChange={(e) => setResetEmail(e.target.value)} icon={Mail} valid={EMAIL_RE.test(resetEmail.trim())} />
                   <button type="submit" className="w-full h-11 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[14px] font-semibold text-white cursor-pointer">Send Reset Link</button>
                 </form>
               )}
-              <button type="button" onClick={() => { setForgot(false); setResetSent(false); }} className="text-[12.5px] text-[#C084FC] hover:underline cursor-pointer">← Back to Sign In</button>
+              <button type="button" onClick={() => { setForgot(false); setResetSent(false); setError(''); }} className="text-[12.5px] text-[#C084FC] hover:underline cursor-pointer">← Back to Sign In</button>
             </div>
           ) : (
             <div className="space-y-5">
               <div>
-                <h2 className="text-[28px] font-semibold text-white tracking-tight">Welcome back</h2>
-                <p className="text-[13px] text-[#9CA3AF] mt-1">Sign in to your Aura Skincare &amp; ARIA dashboard.</p>
+                <h2 className="text-[28px] font-semibold text-white tracking-tight">{isAdminMode ? 'Admin Portal Sign In' : 'Welcome back'}</h2>
+                <p className="text-[13px] text-[#9CA3AF] mt-1">{isAdminMode ? 'Authorized administrators only — manage ARIA Voice AI & orders.' : 'Sign in to your Aura Skincare & ARIA dashboard.'}</p>
               </div>
 
               {error && <div className="rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px]">{error}</div>}
@@ -289,7 +299,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
             )}
 
               <form noValidate onSubmit={handleSubmit} className="space-y-4">
-                <FloatingInput id="li-email" label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} icon={Mail} valid={email.includes('@')} />
+                <FloatingInput id="li-email" label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} icon={Mail} valid={EMAIL_RE.test(email.trim())} />
                 <FloatingInput
                   id="li-pwd"
                   label="Password"
@@ -318,10 +328,12 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                 </>
               )}
 
-              <p className="text-center text-[12.5px] text-[#9CA3AF]">
-                New to Aura Skincare?{' '}
-                <button type="button" onClick={onGoSignup} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Create account</button>
-              </p>
+              {!isAdminMode && (
+                <p className="text-center text-[12.5px] text-[#9CA3AF]">
+                  New to Aura Skincare?{' '}
+                  <button type="button" onClick={() => { setError(''); onGoSignup?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Create account</button>
+                </p>
+              )}
               {import.meta.env.DEV && onSkipAuthDev && (
                 <p className="text-center text-[11.5px] text-amber-300/90">
                   <button type="button" onClick={onSkipAuthDev} className="hover:text-amber-200 underline underline-offset-2 cursor-pointer">
@@ -329,9 +341,9 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                   </button>
                 </p>
               )}
-              {onGoAdmin && (
+              {!isAdminMode && onGoAdmin && (
                 <p className="text-center text-[11.5px] text-[#6B7280]">
-                  <button type="button" onClick={onGoAdmin} className="hover:text-[#5EEAD4] underline underline-offset-2 cursor-pointer">Admin &amp; AI Voice Manager →</button>
+                  <button type="button" onClick={() => { setError(''); onGoAdmin(); }} className="hover:text-[#5EEAD4] underline underline-offset-2 cursor-pointer">Admin &amp; AI Voice Manager →</button>
                 </p>
               )}
             </div>
@@ -368,8 +380,8 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
     e.preventDefault();
     setError('');
     if (!name.trim()) return setError('Please enter your full name.');
-    if (!email.includes('@')) return setError('Please enter a valid email address.');
-    if (score < 2) return setError('Please choose a stronger password.');
+    if (!EMAIL_RE.test(email.trim())) return setError('Please enter a valid email address.');
+    if (password.length < 8 || score < 2) return setError('Password must be at least 8 characters and include uppercase, a number, or a symbol.');
     if (password !== confirm) return setError('Passwords do not match.');
     if (!terms) return setError('Please accept the Terms & Privacy Policy.');
 
@@ -389,7 +401,10 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
         }
         setNeedsConfirm(true);
         startResendCooldown();
-        setError('Account created! Please confirm your email (or disable Confirm Email in Supabase Auth).');
+        if (import.meta.env.DEV) {
+          console.warn('Email confirmation required; disable Confirm email in Supabase for local testing.');
+        }
+        setError('Account created! Please check your inbox and confirm your email address to sign in.');
         return;
       } else {
         setDone(true);
@@ -449,7 +464,7 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
 
             <form noValidate onSubmit={handleSubmit} className="space-y-3.5">
               <FloatingInput id="su-name" label="Full name" value={name} onChange={(e) => setName(e.target.value)} icon={User} valid={name.trim().length >= 2} />
-              <FloatingInput id="su-email" label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} icon={Mail} valid={email.includes('@')} />
+              <FloatingInput id="su-email" label="Email address" type="email" value={email} onChange={(e) => setEmail(e.target.value)} icon={Mail} valid={EMAIL_RE.test(email.trim())} />
               <FloatingInput
                 id="su-pwd"
                 label="Password"
@@ -499,7 +514,7 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
 
             <p className="text-center text-[12.5px] text-[#9CA3AF]">
               Already have an account?{' '}
-              <button type="button" onClick={onGoLogin} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Sign In</button>
+              <button type="button" onClick={() => { setError(''); onGoLogin?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Sign In</button>
             </p>
             {import.meta.env.DEV && onSkipAuthDev && (
               <p className="text-center text-[11.5px] text-amber-300/90">
