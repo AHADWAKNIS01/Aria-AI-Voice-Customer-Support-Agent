@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any
 
 import httpx
 
 from policies import KEYTERMS, clamp_speed, normalize_lang_code, resolve_speaker
+
+logger = logging.getLogger(__name__)
+SARVAM_TTS_MAX_CHARS = 2500
 
 SARVAM_STT_URL = "https://api.sarvam.ai/speech-to-text"
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
@@ -67,7 +71,7 @@ async def call_llm(
             "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 260,
+            "max_tokens": 700,
         }
         if tools:
             body["tools"] = tools
@@ -79,7 +83,7 @@ async def call_llm(
             "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 260,
+            "max_tokens": 700,
         }
         if tools:
             body["tools"] = tools
@@ -116,8 +120,12 @@ async def sarvam_tts(
     if not clean_text:
         return ""
 
+    if len(clean_text) > SARVAM_TTS_MAX_CHARS:
+        logger.warning("Truncating Sarvam TTS input from %d to %d chars", len(clean_text), SARVAM_TTS_MAX_CHARS)
+        clean_text = clean_text[:SARVAM_TTS_MAX_CHARS]
+
     payload = {
-        "text": clean_text[:500],
+        "text": clean_text,
         "language_code": normalize_lang_code(language),
         "model": "bulbul:v4-flash",
         "speaker": resolve_speaker(speaker),

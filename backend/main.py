@@ -220,14 +220,16 @@ async def voice_turn(
 
     # 3. TTS (Bulbul v4-flash with live pace & speaker)
     t_tts = time.perf_counter()
-    audio_base64 = ""
+    audio_base64: str | None = ""
+    tts_error: str | None = None
     try:
         audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=language)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"TTS failed: {exc}") from exc
+        audio_base64 = None
+        tts_error = str(exc)[:180]
     tts_ms = int((time.perf_counter() - t_tts) * 1000)
 
-    return {
+    resp: dict[str, Any] = {
         "call_id": call_id,
         "user_text": user_text,
         "reply_text": reply_text,
@@ -243,6 +245,9 @@ async def voice_turn(
             "total_ms": int((time.perf_counter() - t0) * 1000),
         },
     }
+    if tts_error:
+        resp["tts_error"] = tts_error
+    return resp
 
 
 @app.post("/api/tts/preview")
