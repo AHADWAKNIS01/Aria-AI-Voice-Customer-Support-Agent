@@ -26,13 +26,15 @@ from tools import TOOL_SCHEMAS, execute_tool
 
 app = FastAPI(title="Aria Voice Agent API", version="1.0.0")
 
-raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
-origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+raw_origins = os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS))
+origins = [o.strip() for o in raw_origins.split(",") if o.strip()] or DEFAULT_CORS_ORIGINS
+allow_wildcard = "*" in origins
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins if origins else ["*"],
-    allow_credentials=True,
+    allow_origins=["*"] if allow_wildcard else origins,
+    allow_credentials=not allow_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
 )
