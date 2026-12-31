@@ -23,14 +23,19 @@ KEYTERMS: list[str] = [
 
 ALLOWED_SPEAKERS: dict[str, str] = {
     "simran_en_customer": "simran_en_customer",
+    "aparna_en_edtech": "aparna_en_edtech",
+    "sanchita_en_companion": "sanchita_en_companion",
+    "roopa_hi_companion": "roopa_hi_companion",
+    "shubh_enhi_banking": "shubh_enhi_banking",
+    "aparna_hi_customer": "aparna_hi_customer",
     "shubh_enhi_ads": "shubh_enhi_ads",
-    # Map legacy frontend voice IDs seamlessly to Bulbul v4-flash speakers
+    # Map frontend voice IDs to 6 distinct Bulbul v4-flash speakers
     "aria-neutral": "simran_en_customer",
-    "elena-warm": "simran_en_customer",
-    "maya-crisp": "simran_en_customer",
-    "nova-calm": "simran_en_customer",
-    "priya-bilingual": "simran_en_customer",
-    "aarav-support": "shubh_enhi_ads",
+    "elena-warm": "aparna_en_edtech",
+    "maya-crisp": "sanchita_en_companion",
+    "nova-calm": "roopa_hi_companion",
+    "aarav-support": "shubh_enhi_banking",
+    "priya-bilingual": "aparna_hi_customer",
 }
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -153,11 +158,38 @@ def normalize_lang_code(language: str | None) -> str:
 
 def _tone_instruction(tone: str) -> str:
     t = (tone or "Friendly").strip().lower()
-    if "formal" in t:
-        return "Tone: Formal. Use polite, crisp, professional wording (e.g., 'Certainly', 'I understand', 'जी बिल्कुल'). Avoid slang."
-    if "empathetic" in t:
-        return "Tone: Empathetic. Acknowledge feelings warmly first (e.g., 'I'm really sorry for the trouble', 'मुझे समझ आ रहा है कि यह परेशानी वाला है') before giving the answer."
-    return "Tone: Friendly. Warm, upbeat, conversational, and helpful like a caring Aura Skincare concierge."
+    if "luxury" in t or "concierge" in t:
+        return (
+            "Tone: Luxury Concierge. Use refined, poised, white-glove hospitality wording "
+            "(e.g., 'It would be my pleasure', 'Certainly, I shall look into that for you', 'जी अवश्य, मैं अभी देखती हूँ'). "
+            "Maintain graceful composure and avoid casual slang or overly bubbly exclamations."
+        )
+    if "empathetic" in t or "warm" in t:
+        return (
+            "Tone: Warm & Empathetic. Acknowledge the customer's feelings gently and sincerely first "
+            "(e.g., 'I'm really sorry for the trouble', 'मुझे समझ आ रहा है कि यह परेशानी वाला है') "
+            "before giving a clear, caring solution."
+        )
+    if "professional" in t or "crisp" in t or "formal" in t:
+        return (
+            "Tone: Professional & Crisp. Use structured, direct, business-efficient, and polite wording "
+            "(e.g., 'Certainly', 'I understand', 'जी बिल्कुल'). Stick to essential facts with zero filler."
+        )
+    if "calm" in t or "reassuring" in t:
+        return (
+            "Tone: Calm & Reassuring. Speak at a steady, soothing, unhurried cadence "
+            "(e.g., 'Take your time, we'll sort this out together', 'चिंता मत कीजिए, मैं आपकी पूरी मदद करती हूँ'). "
+            "De-escalate urgency and reassure the caller step by step."
+        )
+    if "friendly" in t or "casual" in t:
+        return (
+            "Tone: Friendly & Casual. Warm, upbeat, natural, and conversational "
+            "(e.g., 'Happy to help!', 'बिल्कुल, मैं अभी check करती हूँ'). Keep it approachable and easygoing."
+        )
+    return (
+        f"Tone: {tone.strip()}. Reflect this requested tone clearly and consistently in your wording "
+        "without breaking any Aura Skincare policies."
+    )
 
 
 def _language_instruction(language: str) -> str:
