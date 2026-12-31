@@ -64,6 +64,10 @@ const SUPPORT_TOPICS = {
 };
 
 const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
+const formatTalkTime = (sec) => {
+  const safe = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${String(Math.floor(safe / 60)).padStart(2, '0')}:${String(safe % 60).padStart(2, '0')}`;
+};
 
 export default function DashboardView({
   orders = [],
@@ -78,11 +82,10 @@ export default function DashboardView({
   const stats = useMemo(() => {
     const { total: totalCalls, resolutionRate } = computeCallMetrics(calls);
     if (totalCalls === 0) {
-      return { totalCalls: 0, timeSavedMin: 0, resolutionRate: 0 };
+      return { totalCalls: 0, talkTime: '00:00', resolutionRate: 0 };
     }
     const totalSeconds = calls.reduce((acc, c) => acc + (Number(c.durationSec) || 0), 0);
-    const timeSavedMin = totalSeconds > 0 ? Math.round(totalSeconds / 60) : 0;
-    return { totalCalls, timeSavedMin, resolutionRate };
+    return { totalCalls, talkTime: formatTalkTime(totalSeconds), resolutionRate };
   }, [calls]);
 
   const quickActions = [
@@ -139,65 +142,43 @@ export default function DashboardView({
           </div>
         </section>
 
-        {/* Right Stack: 3 KPI Cards + Highlight Banner */}
+        {/* Right Stack: 3 KPI Cards */}
         <div className="xl:col-span-5 flex flex-col gap-3">
           {/* 3 KPI Stat Cards */}
-          <div className="grid grid-cols-3 gap-3">
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 relative overflow-hidden">
+          <div className="grid grid-cols-3 gap-3 flex-1">
+            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
               <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-teal-500/15 blur-xl" />
               <div className="w-8 h-8 rounded-lg bg-teal-500/15 border border-teal-400/25 flex items-center justify-center text-[#5EEAD4]">
                 <Phone className="w-4 h-4" />
               </div>
-              <div className="text-[22px] sm:text-[24px] font-semibold text-[#F3F4F6] tabular-nums mt-2.5 leading-none">
+              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
                 {stats.totalCalls}
               </div>
-              <div className="text-[11px] text-[#9CA3AF] mt-1.5">Total Calls</div>
+              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Total Calls</div>
             </div>
 
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 relative overflow-hidden">
+            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
               <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-purple-500/20 blur-xl" />
               <div className="w-8 h-8 rounded-lg bg-purple-500/15 border border-purple-400/25 flex items-center justify-center text-[#C084FC]">
                 <Clock className="w-4 h-4" />
               </div>
-              <div className="text-[22px] sm:text-[24px] font-semibold text-[#F3F4F6] tabular-nums mt-2.5 leading-none">
-                {stats.timeSavedMin}m
+              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
+                {stats.talkTime}
               </div>
-              <div className="text-[11px] text-[#9CA3AF] mt-1.5">Time Saved</div>
+              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Total Talk Time</div>
             </div>
 
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 relative overflow-hidden">
+            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
               <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-emerald-500/15 blur-xl" />
               <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center text-emerald-400">
                 <Smile className="w-4 h-4" />
               </div>
-              <div className="text-[22px] sm:text-[24px] font-semibold text-[#F3F4F6] tabular-nums mt-2.5 leading-none">
+              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
                 {stats.resolutionRate}%
               </div>
-              <div className="text-[11px] text-[#9CA3AF] mt-1.5">Resolved</div>
+              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Resolved</div>
             </div>
           </div>
-
-          {/* Highlight Card */}
-          <section className="flex-1 bg-gradient-to-r from-[#1A1C24] via-[#1C1B29] to-[#172128] border border-white/[0.08] aura-card-surface rounded-xl p-4 sm:p-5 flex items-center justify-between gap-3 relative overflow-hidden min-h-[104px]">
-            <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-36 bg-[radial-gradient(circle_at_right,rgba(168,85,247,0.24),transparent_70%)]" />
-            <div className="relative z-10">
-              <h3 className="text-[16px] font-medium text-[#F3F4F6] flex items-center gap-1.5">
-                <span>Healthy Skin, Happy You</span>
-                <Sparkles className="w-4 h-4 text-[#A855F7] shrink-0" />
-              </h3>
-              <p className="text-[12px] text-[#9CA3AF] mt-0.5">
-                Guardrail-backed recommendations &amp; verified order checks.
-              </p>
-              <button
-                type="button"
-                onClick={() => setActiveModal('product')}
-                className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#101217] hover:bg-[#232632] border border-white/[0.1] text-[12px] font-medium text-[#E5E7EB] transition-colors cursor-pointer"
-              >
-                <span>Explore Products</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </section>
         </div>
       </div>
 
