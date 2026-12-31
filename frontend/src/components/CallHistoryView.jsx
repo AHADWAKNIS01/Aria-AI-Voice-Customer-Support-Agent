@@ -542,44 +542,54 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                     )}
                   </div>
 
-                  {/* Waveform Bars (scrubbable only for real call recording) */}
-                  <div
-                    onClick={hasRealRecording ? handleScrub : undefined}
-                    className={`h-10 flex items-center gap-[3px] select-none ${hasRealRecording ? 'cursor-pointer' : 'cursor-default'}`}
-                    title={hasRealRecording ? 'Click to seek' : 'Summary AI audio'}
-                  >
-                    {WAVE_BARS.map((h, i) => {
-                      const pct = i / (WAVE_BARS.length - 1);
-                      const played = Boolean(audioSrc) && pct <= progressRatio;
-                      const isCenter = pct > 0.35 && pct < 0.65;
-                      return (
-                        <div
-                          key={i}
-                          style={{ height: `${Math.max(16, h)}%` }}
-                          className={`flex-1 rounded-full transition-colors duration-150 ${
-                            played
-                              ? isCenter
-                                ? 'bg-gradient-to-t from-purple-400 to-[#2DD4BF]'
-                                : 'bg-purple-400'
-                              : 'bg-white/[0.15]'
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
+                  {hasRealRecording ? (
+                    <>
+                      {/* Waveform Bars (real call recording only) */}
+                      <div
+                        onClick={handleScrub}
+                        className="h-10 flex items-center gap-[3px] select-none cursor-pointer"
+                        title="Click to seek"
+                      >
+                        {WAVE_BARS.map((h, i) => {
+                          const pct = i / (WAVE_BARS.length - 1);
+                          const played = Boolean(audioSrc) && pct <= progressRatio;
+                          const isCenter = pct > 0.35 && pct < 0.65;
+                          return (
+                            <div
+                              key={i}
+                              style={{ height: `${Math.max(16, h)}%` }}
+                              className={`flex-1 rounded-full transition-colors duration-150 ${
+                                played
+                                  ? isCenter
+                                    ? 'bg-gradient-to-t from-purple-400 to-[#2DD4BF]'
+                                    : 'bg-purple-400'
+                                  : 'bg-white/[0.15]'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
 
-                  {/* Scrubber Bar (hidden for summary-only audio to avoid misleading full-call duration) */}
-                  {hasRealRecording && (
-                    <div
-                      onClick={handleScrub}
-                      className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
-                    >
+                      {/* Scrubber Bar */}
+                      <div
+                        onClick={handleScrub}
+                        className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
+                      >
+                        <div
+                          style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
+                          className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
+                        >
+                          <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    /* Minimal progress bar for AI summary audio (no fake waveform) */
+                    <div className="my-2 h-1.5 rounded-full bg-white/[0.1] overflow-hidden">
                       <div
                         style={{ width: `${audioSrc ? progressRatio * 100 : 0}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
-                      </div>
+                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] transition-all duration-150"
+                      />
                     </div>
                   )}
 
