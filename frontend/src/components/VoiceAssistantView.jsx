@@ -17,7 +17,9 @@ import {
   Package,
   Terminal,
   RotateCcw,
-  Clock
+  Clock,
+  Copy,
+  Check
 } from 'lucide-react';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
@@ -1198,8 +1200,11 @@ export default function VoiceAssistantView({
                       className="bg-[#1A1C24] hover:bg-[#212430] border border-white/[0.08] hover:border-purple-500/40 aura-card-surface rounded-xl p-3 text-left flex flex-col gap-1 transition-colors cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[12.5px] font-semibold text-[#F3F4F6] tabular-nums">
+                        <span className="text-[12.5px] font-semibold text-[#F3F4F6] tabular-nums inline-flex items-center gap-1.5">
                           {ord.order_id} · <span className="text-[#5EEAD4]">{ord.phone_last4}</span>
+                          {copiedId === ord.order_id
+                            ? <Check className="w-3 h-3 text-emerald-300" />
+                            : <Copy className="w-3 h-3 text-[#6B7280]" />}
                         </span>
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusBadge(ord.status)}`}>{ord.status}</span>
                       </div>
@@ -1410,7 +1415,19 @@ export default function VoiceAssistantView({
                       <span className="text-[#C084FC] font-semibold">{t.name}</span>
                       <span className={t.status === 200 ? 'text-emerald-300' : 'text-rose-400'}>{t.status}</span>
                     </div>
-                    <pre className="text-[#D1D5DB] whitespace-pre-wrap break-all text-[10px]">{JSON.stringify(t.output, null, 2)}</pre>
+                    <div className="space-y-1 text-[10.5px]">
+                      {Object.entries(t.output || {}).map(([k, v]) => {
+                        const val = v && typeof v === 'object'
+                          ? Object.entries(v).filter(([, sv]) => sv != null && sv !== '').map(([sk, sv]) => `${sk}: ${sv}`).join(' · ')
+                          : String(v ?? '—');
+                        return (
+                          <div key={k} className="flex items-start justify-between gap-2 border-t border-white/[0.05] pt-1 first:border-0 first:pt-0">
+                            <span className="text-[#9CA3AF] shrink-0">{k}</span>
+                            <span className="text-[#E5E7EB] text-right break-words">{val}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 ))
               )}
