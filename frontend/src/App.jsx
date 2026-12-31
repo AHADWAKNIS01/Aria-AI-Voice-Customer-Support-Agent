@@ -361,9 +361,10 @@ export default function App() {
     setOrders((prev) => (typeof updater === 'function' ? updater(prev) : updater));
   };
 
-  const handleConfigChange = async (nextCfg) => {
+  const handleConfigChange = async (nextCfg, { skipPersist = false } = {}) => {
     const resolved = typeof nextCfg === 'function' ? nextCfg(aiConfig) : nextCfg;
     setAiConfig(resolved);
+    if (skipPersist) return;
     try {
       const headers = { 'Content-Type': 'application/json' };
       if (supabase) {
@@ -453,6 +454,19 @@ export default function App() {
     </div>
   );
 
+  const handleRefreshAdminCalls = useCallback(async () => {
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/api/calls?scope=admin`, { headers: authHeaders });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data)) setCalls(data.map(rowToCall));
+      showToast('Call logs refreshed.');
+    } catch (err) {
+      showToast(`Refresh failed: ${err?.message || 'Backend offline'}`);
+    }
+  }, []);
+
   // /admin/* — protected by verified Supabase session + single admin email allowlist
   if (route === 'admin') {
     return (
@@ -470,6 +484,7 @@ export default function App() {
           setCalls={setCalls}
           aiConfig={aiConfig}
           onConfigChange={handleConfigChange}
+          onRefreshCalls={handleRefreshAdminCalls}
           onBackToSite={() => navigate('/')}
           onLogout={handleLogout}
           onResetAllData={async () => {

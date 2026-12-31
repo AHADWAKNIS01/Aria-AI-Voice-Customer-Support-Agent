@@ -68,6 +68,7 @@ const STORAGE_SESSION = 'aria_admin_session';
 const STORAGE_AUDIT = 'aria_admin_audit';
 const STORAGE_GLASS = 'aria_admin_glass';
 const STORAGE_SYSTEM = 'aria_admin_system';
+const ACTION_ITEMS_KEY = 'aria_call_action_items_v1';
 
 const mapCfgToBackend = (cfg) => ({
   speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
@@ -161,7 +162,7 @@ const AriaLogo = ({ size = 28, showBadge = true }) => (
   </div>
 );
 
-const ProductSvgArt = ({ shape = 'dropper', accent = 'violet' }) => {
+const ProductSvgArt = React.memo(({ shape = 'dropper', accent = 'violet' }) => {
   const map = {
     violet: ['#9333EA', '#C084FC', '#2DD4BF'],
     teal: ['#0D9488', '#2DD4BF', '#6366F1'],
@@ -205,9 +206,9 @@ const ProductSvgArt = ({ shape = 'dropper', accent = 'violet' }) => {
       )}
     </svg>
   );
-};
+});
 
-const WaveformCanvas = ({ isSpeaking = false, speed = 1.0 }) => {
+const WaveformCanvas = React.memo(({ isSpeaking = false, speed = 1.0 }) => {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const animRef = useRef(null);
@@ -303,7 +304,7 @@ const WaveformCanvas = ({ isSpeaking = false, speed = 1.0 }) => {
       <canvas ref={canvasRef} className="w-full h-full block" />
     </div>
   );
-};
+});
 
 const OFFLINE_SIM_MSG = 'Backend offline — start server to test live replies';
 
@@ -315,6 +316,7 @@ export default function AdminPortal({
   setCalls,
   aiConfig,
   onConfigChange,
+  onRefreshCalls,
   onBackToSite,
   onLogout,
   onResetAllData,
@@ -412,6 +414,22 @@ export default function AdminPortal({
   const [callPlaySpeed, setCallPlaySpeed] = useState(1.0);
   const [showToolTrace, setShowToolTrace] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [refreshingCalls, setRefreshingCalls] = useState(false);
+  const [checkedMap, setCheckedMap] = useState(() => readStorage(ACTION_ITEMS_KEY, {}));
+
+  useEffect(() => {
+    try { localStorage.setItem(ACTION_ITEMS_KEY, JSON.stringify(checkedMap)); } catch {}
+  }, [checkedMap]);
+
+  const handleRefreshCalls = useCallback(async () => {
+    if (!onRefreshCalls || refreshingCalls) return;
+    setRefreshingCalls(true);
+    try {
+      await onRefreshCalls();
+    } finally {
+      setRefreshingCalls(false);
+    }
+  }, [onRefreshCalls, refreshingCalls]);
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
@@ -424,37 +442,6 @@ export default function AdminPortal({
   useEffect(() => {
     try { localStorage.setItem(STORAGE_SYSTEM, JSON.stringify(sysSettings)); } catch {}
   }, [sysSettings]);
-
-  // Load saved live settings from backend on mount
-  useEffect(() => {
-    let active = true;
-    fetch(`${API_BASE}/api/settings`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setDraftConfig((prev) => ({
-          ...prev,
-          speed: data.speed != null ? Number(data.speed) : prev.speed,
-          tone: data.tone || prev.tone,
-          voiceId: data.voice || prev.voiceId,
-          language: data.language || prev.language,
-          replyLength: data.reply_length || prev.replyLength,
-          customInstructions: data.custom_instructions ?? prev.customInstructions ?? '',
-          maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords,
-          requireVerification: data.require_verification ?? prev.requireVerification,
-          confirmCancel: data.confirm_cancel ?? prev.confirmCancel,
-          readOrderIdsSlowly: data.read_order_ids_slowly ?? prev.readOrderIdsSlowly,
-          autoEscalateFrustrated: data.auto_escalate_frustrated ?? prev.autoEscalateFrustrated,
-          escalationThreshold: data.escalation_threshold != null ? Number(data.escalation_threshold) : prev.escalationThreshold,
-          greetingScript: data.greeting_script ?? prev.greetingScript,
-          verificationScript: data.verification_script ?? prev.verificationScript,
-          cancelScript: data.cancel_script ?? prev.cancelScript,
-          closingScript: data.closing_script ?? prev.closingScript
-        }));
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
 
   const selectedCall = useMemo(
     () => calls.find((c) => getCid(c) === selectedCallId || c.id === selectedCallId) || calls[0] || null,
@@ -648,8 +635,6 @@ export default function AdminPortal({
   const handleSavePublish = async () => {
     const nextVersion = bumpVersion(savedConfig.version);
     const published = { ...draftConfig, version: nextVersion };
-    onConfigChange?.(published);
-    try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(published)); } catch {}
     let savedRemote = false;
     let saveErr = '';
     try {
@@ -664,6 +649,8 @@ export default function AdminPortal({
     } catch (err) {
       saveErr = err?.message || 'Backend offline';
     }
+    onConfigChange?.(published, { skipPersist: true });
+    try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(published)); } catch {}
     const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
     const entry = {
       id: `aud-${Date.now()}`,
@@ -762,13 +749,19 @@ export default function AdminPortal({
     });
   }, [orders, orderSearch, orderStatusFilter]);
 
-  const toggleActionItem = (callKey, itemId) => {
-    setCalls?.((prev) =>
-      prev.map((c) =>
-        getCid(c) !== callKey ? c : { ...c, actionItems: (c.actionItems || []).map((it) => (it.id === itemId ? { ...it, done: !it.done } : it)) }
-      )
-    );
-  };
+  const toggleActionItem = useCallback((callKey, itemId, defaultDone = false) => {
+    const mapKey = `${callKey}:${itemId}`;
+    setCheckedMap((prev) => {
+      const current = prev[mapKey] !== undefined ? prev[mapKey] : defaultDone;
+      const next = !current;
+      setCalls?.((cs) =>
+        cs.map((c) =>
+          getCid(c) !== callKey ? c : { ...c, actionItems: (c.actionItems || []).map((it) => (it.id === itemId ? { ...it, done: next } : it)) }
+        )
+      );
+      return { ...prev, [mapKey]: next };
+    });
+  }, [setCalls]);
 
   const persistOrderUpdate = async (orderId, patch, label) => {
     const prevOrder = orders.find((o) => o.order_id === orderId);
@@ -1403,14 +1396,29 @@ export default function AdminPortal({
                     <button key={s} type="button" onClick={() => setCallSentimentFilter(s)} className={`px-3 py-1.5 rounded-full text-[11.5px] font-medium border cursor-pointer ${callSentimentFilter === s ? 'bg-purple-600/80 border-purple-400/60 text-white' : 'bg-white/[0.04] border-white/10 text-[#D1D5DB]'}`}>{s}</button>
                   ))}
                 </div>
-                <button type="button" onClick={handleExportCSV} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12px] font-medium text-[#5EEAD4] flex items-center gap-1.5 cursor-pointer">
-                  <Download className="w-3.5 h-3.5" />Export CSV
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={refreshingCalls}
+                    onClick={handleRefreshCalls}
+                    className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] disabled:opacity-50 text-[12px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingCalls ? 'animate-spin text-[#C084FC]' : ''}`} />
+                    <span>{refreshingCalls ? 'Refreshing...' : 'Refresh'}</span>
+                  </button>
+                  <button type="button" onClick={handleExportCSV} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12px] font-medium text-[#5EEAD4] flex items-center gap-1.5 cursor-pointer">
+                    <Download className="w-3.5 h-3.5" />Export CSV
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
                 <div className="lg:col-span-3 aria-glass rounded-xl p-3 space-y-2 max-h-[640px] overflow-y-auto">
-                  {filteredCalls.length === 0 ? <div className="text-[12px] text-[#6B7280] text-center py-6">No matching calls</div> : filteredCalls.map((c) => {
+                  {refreshingCalls ? (
+                    <div className="flex items-center justify-center gap-2 text-[12px] text-[#9CA3AF] py-6">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C084FC]" />Loading calls...
+                    </div>
+                  ) : filteredCalls.length === 0 ? <div className="text-[12px] text-[#6B7280] text-center py-6">No matching calls</div> : filteredCalls.map((c) => {
                     const key = getCid(c);
                     return (
                     <button key={key} type="button" onClick={() => setSelectedCallId(key)} className={`w-full text-left p-3 rounded-xl border cursor-pointer ${getCid(selectedCall) === key ? 'bg-purple-500/20 border-purple-400/50' : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'}`}>
@@ -1548,12 +1556,19 @@ export default function AdminPortal({
                     <div className="aria-glass rounded-xl p-4">
                       <h3 className="text-[14px] font-semibold text-white mb-2.5">Action Items</h3>
                       <div className="space-y-2">
-                        {(selectedCall.actionItems || []).map((it) => (
-                          <label key={it.id} className="flex items-start gap-2.5 text-[12.5px] text-[#D1D5DB] cursor-pointer">
-                            <input type="checkbox" checked={!!it.done} onChange={() => toggleActionItem(getCid(selectedCall), it.id)} className="accent-purple-500 mt-0.5" />
-                            <span className={it.done ? 'line-through text-[#6B7280]' : ''}>{it.text}</span>
-                          </label>
-                        ))}
+                        {(selectedCall.actionItems || []).length === 0 ? (
+                          <div className="text-[12px] text-[#6B7280]">No action items</div>
+                        ) : (selectedCall.actionItems || []).map((it) => {
+                          const callKey = getCid(selectedCall);
+                          const mapKey = `${callKey}:${it.id}`;
+                          const done = checkedMap[mapKey] !== undefined ? checkedMap[mapKey] : !!it.done;
+                          return (
+                            <label key={it.id} className="flex items-start gap-2.5 text-[12.5px] text-[#D1D5DB] cursor-pointer">
+                              <input type="checkbox" checked={done} onChange={() => toggleActionItem(callKey, it.id, !!it.done)} className="accent-purple-500 mt-0.5" />
+                              <span className={done ? 'line-through text-[#6B7280]' : ''}>{it.text}</span>
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
