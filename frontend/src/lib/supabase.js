@@ -7,19 +7,51 @@ export const isSupabaseConfigured = Boolean(url && key);
 
 export const supabase = isSupabaseConfigured ? createClient(url, key) : null;
 
+const GUEST_SESSION_KEY = 'aria_guest_session_id';
+
+export const getGuestSessionId = () => {
+  try {
+    let id = localStorage.getItem(GUEST_SESSION_KEY);
+    if (!id) {
+      id = `guest_${crypto.randomUUID?.() ?? `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`}`;
+      localStorage.setItem(GUEST_SESSION_KEY, id);
+    }
+    return id;
+  } catch {
+    return 'guest_default';
+  }
+};
+
+export const getAuthHeaders = async () => {
+  if (supabase) {
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (token) return { Authorization: `Bearer ${token}` };
+    } catch {}
+  }
+  return { 'X-Guest-Session': getGuestSessionId() };
+};
+
 export const rowToCall = (r) => {
   const cid = r.call_id || r.id;
+  const cname = r.customer_name || r.name || '';
   return {
     id: r.id || cid,
     call_id: cid,
     callCode: r.call_code || cid,
+    user_id: r.user_id ?? null,
+    user_email: r.user_email ?? null,
+    guest_session_id: r.guest_session_id ?? null,
     order_id: r.order_id ?? null,
     orderId: r.order_id ?? null,
-    name: r.name,
+    customer_name: cname,
+    name: cname || cid,
     status: r.status,
     type: r.type,
-    durationSec: r.duration_sec,
-    timestamp: r.display_timestamp || new Date(r.created_at).toLocaleString(),
+    durationSec: r.duration_sec ?? r.durationSec ?? 0,
+    duration_sec: r.duration_sec ?? r.durationSec ?? 0,
+    timestamp: r.display_timestamp || (r.created_at ? new Date(r.created_at).toLocaleString() : ''),
     isTicking: false,
     avatarType: r.avatar_type || 'initials',
     aiStatus: r.ai_status || 'Summary',
@@ -47,12 +79,15 @@ export const callToRow = (c, userId) => ({
   id: c.id || c.call_id,
   call_id: c.call_id ?? c.id ?? null,
   call_code: c.callCode || c.call_id,
-  user_id: userId || null,
+  user_id: userId || c.user_id || null,
+  user_email: c.user_email ?? null,
+  guest_session_id: c.guest_session_id ?? null,
+  customer_name: c.customer_name || c.name || null,
   order_id: c.order_id ?? c.orderId ?? null,
-  name: c.name,
+  name: c.name || c.customer_name || null,
   status: c.status,
   type: c.type || 'completed',
-  duration_sec: c.durationSec || 0,
+  duration_sec: c.duration_sec ?? c.durationSec ?? 0,
   display_timestamp: c.timestamp || null,
   avatar_type: c.avatarType || 'initials',
   ai_status: c.aiStatus || 'Summary',
@@ -73,6 +108,40 @@ export const callToRow = (c, userId) => ({
   transcript: c.transcript || [],
   tool_trace: c.toolsUsed || [],
   notes: c.notes || ''
+});
+
+export const rowToOrder = (r) => ({
+  order_id: r.order_id,
+  customer_name: r.customer_name,
+  phone_last4: r.phone_last4,
+  items: r.items,
+  total: r.total,
+  payment_type: r.payment_type,
+  status: r.status,
+  est_delivery: r.est_delivery,
+  tracking: r.tracking,
+  notes: r.notes,
+  cancel_eligible: r.cancel_eligible ?? (r.status === 'Processing'),
+  user_id: r.user_id ?? null,
+  user_email: r.user_email ?? null,
+  guest_session_id: r.guest_session_id ?? null
+});
+
+export const orderToRow = (o, userId) => ({
+  order_id: o.order_id,
+  customer_name: o.customer_name,
+  phone_last4: o.phone_last4,
+  items: o.items,
+  total: o.total,
+  payment_type: o.payment_type,
+  status: o.status,
+  est_delivery: o.est_delivery,
+  tracking: o.tracking ?? null,
+  notes: o.notes ?? null,
+  cancel_eligible: o.cancel_eligible ?? (o.status === 'Processing'),
+  user_id: userId || o.user_id || null,
+  user_email: o.user_email ?? null,
+  guest_session_id: o.guest_session_id ?? null
 });
 
 export const rowToAiConfig = (r) => ({

@@ -277,9 +277,75 @@ async def tts_preview(req: TTSPreviewRequest) -> dict[str, Any]:
     }
 
 
+_SAFE_GUEST_RE = re.compile(r"^[A-Za-z0-9_-]{4,80}$")
+
+
+def _extract_guest_session(request: Request, fallback: Any = None) -> str | None:
+    raw = str(request.headers.get("X-Guest-Session") or fallback or "").strip()
+    return raw if _SAFE_GUEST_RE.match(raw) else None
+
+
+async def _get_verified_user(request: Request) -> dict[str, Any] | None:
+    auth = request.headers.get("Authorization", "").strip()
+    if not auth.lower().startswith("bearer "):
+        return None
+    token = auth[7:].strip()
+    if not token:
+        return None
+
+    sb = store._get_supabase()
+    if sb:
+        try:
+            res = sb.auth.get_user(token)
+            u = getattr(res, "user", None)
+            if u and getattr(u, "id", None):
+                meta = getattr(u, "user_metadata", None) or {}
+                email = str(getattr(u, "email", "") or "").strip()
+                name = str(meta.get("full_name") or meta.get("name") or (email.split("@")[0] if email else "")).strip()
+                return {
+                    "id": str(u.id),
+                    "email": email or None,
+                    "name": name or None,
+                    "app_metadata": getattr(u, "app_metadata", None) or {},
+                }
+        except Exception as exc:
+            logger.warning("Supabase auth.get_user failed: %s", exc)
+
+    sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
+    sb_service = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if sb_url and sb_service:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                r = await client.get(
+                    f"{sb_url}/auth/v1/user",
+                    headers={"apikey": sb_service, "Authorization": f"Bearer {token}"},
+                )
+            if r.status_code == 200:
+                u = r.json()
+                meta = u.get("user_metadata") or {}
+                email = str(u.get("email") or "").strip()
+                name = str(meta.get("full_name") or meta.get("name") or (email.split("@")[0] if email else "")).strip()
+                return {
+                    "id": str(u.get("id")),
+                    "email": email or None,
+                    "name": name or None,
+                    "app_metadata": u.get("app_metadata") or {},
+                }
+        except Exception as exc:
+            logger.warning("HTTP /auth/v1/user verification failed: %s", exc)
+    return None
+
+
 @app.get("/api/orders")
-def api_get_orders() -> list[dict[str, Any]]:
-    return store.list_orders()
+async def api_get_orders(request: Request, scope: str = "") -> list[dict[str, Any]]:
+    if scope == "admin":
+        await _require_admin(request)
+        return store.list_orders(include_all=True)
+    user = await _get_verified_user(request)
+    if user:
+        return store.list_orders(user_id=user["id"], include_all=False)
+    guest_sid = _extract_guest_session(request)
+    return store.list_orders(guest_session_id=guest_sid, include_all=False)
 
 
 async def _require_admin(request: Request) -> None:
@@ -328,8 +394,20 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
     oid = str(order.get("order_id", "")).strip().upper()
     if oid and store.get_order(oid):
         await _require_admin(request)
+    payload = {k: v for k, v in order.items() if k not in ("user_id", "user_email")}
+    user = await _get_verified_user(request)
+    if user:
+        payload["user_id"] = user["id"]
+        payload["user_email"] = user["email"]
+        payload["guest_session_id"] = None
+        if not payload.get("customer_name") or payload.get("customer_name") == "Guest Customer":
+            payload["customer_name"] = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
+    else:
+        payload["user_id"] = None
+        payload["user_email"] = None
+        payload["guest_session_id"] = _extract_guest_session(request, order.get("guest_session_id"))
     try:
-        return store.upsert_order(order)
+        return store.upsert_order(payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -343,8 +421,15 @@ async def api_demo_reset(request: Request, reset_calls: bool = False) -> dict[st
 
 
 @app.get("/api/calls")
-def api_get_calls() -> list[dict[str, Any]]:
-    return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls()]
+async def api_get_calls(request: Request, scope: str = "") -> list[dict[str, Any]]:
+    if scope == "admin":
+        await _require_admin(request)
+        return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls(include_all=True)]
+    user = await _get_verified_user(request)
+    if user:
+        return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls(user_id=user["id"], include_all=False)]
+    guest_sid = _extract_guest_session(request)
+    return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls(guest_session_id=guest_sid, include_all=False)]
 
 
 RECORDINGS_DIR = Path(__file__).resolve().parent / "recordings"
@@ -426,8 +511,23 @@ def get_call_audio(call_id: str) -> FileResponse:
 
 
 @app.post("/api/calls")
-def api_post_call(record: dict[str, Any]) -> dict[str, Any]:
-    return store.save_call(record)
+async def api_post_call(record: dict[str, Any], request: Request) -> dict[str, Any]:
+    payload = {k: v for k, v in record.items() if k not in ("user_id", "user_email")}
+    user = await _get_verified_user(request)
+    if user:
+        payload["user_id"] = user["id"]
+        payload["user_email"] = user["email"]
+        payload["guest_session_id"] = None
+        cname = str(payload.get("customer_name") or payload.get("name") or "").strip()
+        if not cname or cname.lower() in ("guest", "guest caller"):
+            cname = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
+        payload["customer_name"] = cname
+        payload["name"] = cname
+    else:
+        payload["user_id"] = None
+        payload["user_email"] = None
+        payload["guest_session_id"] = _extract_guest_session(request, record.get("guest_session_id"))
+    return store.save_call(payload)
 
 
 @app.get("/api/settings")

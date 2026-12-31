@@ -17,13 +17,16 @@ logger = logging.getLogger(__name__)
 _ORDER_COLUMNS = (
     "order_id", "customer_name", "phone_last4", "items", "total",
     "payment_type", "status", "est_delivery", "tracking", "notes", "cancel_eligible",
+    "user_id", "user_email", "guest_session_id",
 )
 _CALL_COLUMNS = (
-    "call_id", "customer_intent", "order_id", "customer_verified",
+    "call_id", "customer_name", "customer_intent", "order_id", "customer_verified",
     "resolution_status", "tools_used", "handed_off_to_human", "language",
     "customer_sentiment", "voice_settings", "call_summary", "audio_url",
     "duration_sec", "transcript", "action_items", "created_at",
+    "user_id", "user_email", "guest_session_id",
 )
+SEED_ORDER_IDS = {"ORD-101", "ORD-102", "ORD-103", "ORD-104", "ORD-105", "ORD-106"}
 
 
 def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
@@ -33,10 +36,12 @@ def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
 def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
     normalized = {
         **record,
-        "duration_sec": record.get("duration_sec", record.get("durationSec", 0)),
+        "customer_name": record.get("customer_name") or record.get("name"),
+        "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
         "action_items": record.get("action_items", record.get("actionItems", [])),
         "tools_used": record.get("tools_used", record.get("toolsUsed", [])),
         "call_summary": record.get("call_summary", record.get("summary", "")),
+        "audio_url": record.get("audio_url"),
     }
     return {k: normalized[k] for k in _CALL_COLUMNS if k in normalized}
 
@@ -112,17 +117,36 @@ def _write_local(data: dict[str, Any]) -> None:
 
 # ---------------- Orders ----------------
 
-def list_orders() -> list[dict[str, Any]]:
+def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
+    if include_all:
+        return list(rows)
+    if user_id:
+        return [o for o in rows if str(o.get("user_id") or "") == user_id]
+    return [
+        o for o in rows
+        if (guest_session_id and str(o.get("guest_session_id") or "") == guest_session_id)
+        or (not o.get("user_id") and str(o.get("order_id") or "").upper() in SEED_ORDER_IDS)
+    ]
+
+
+def list_orders(
+    user_id: str | None = None,
+    guest_session_id: str | None = None,
+    include_all: bool = True,
+) -> list[dict[str, Any]]:
     sb = _get_supabase()
     if sb:
         try:
-            res = sb.table("orders").select("*").order("order_id").execute()
-            if res.data:
-                return res.data
+            q = sb.table("orders").select("*").order("order_id")
+            if not include_all and user_id:
+                q = q.eq("user_id", user_id)
+            res = q.execute()
+            if res.data is not None:
+                return _filter_orders(res.data, user_id, guest_session_id, include_all)
         except Exception as exc:
             logger.warning("Supabase list_orders failed; falling back to local JSON: %s", exc)
     with _LOCK:
-        return list(_read_local()["orders"])
+        return _filter_orders(list(_read_local()["orders"]), user_id, guest_session_id, include_all)
 
 
 def get_order(order_id: str) -> dict[str, Any] | None:
@@ -213,17 +237,39 @@ def reset_demo_data(reset_calls: bool = False) -> list[dict[str, Any]]:
 
 # ---------------- Calls ----------------
 
-def list_calls() -> list[dict[str, Any]]:
+def _filter_calls(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
+    if include_all:
+        return [{**r, "audio_url": r.get("audio_url")} for r in rows]
+    if user_id:
+        return [{**r, "audio_url": r.get("audio_url")} for r in rows if str(r.get("user_id") or "") == user_id]
+    if guest_session_id:
+        return [{**r, "audio_url": r.get("audio_url")} for r in rows if str(r.get("guest_session_id") or "") == guest_session_id]
+    return []
+
+
+def list_calls(
+    user_id: str | None = None,
+    guest_session_id: str | None = None,
+    include_all: bool = True,
+) -> list[dict[str, Any]]:
     sb = _get_supabase()
     if sb:
         try:
-            res = sb.table("calls").select("*").order("created_at", desc=True).execute()
+            q = sb.table("calls").select("*").order("created_at", desc=True)
+            if not include_all:
+                if user_id:
+                    q = q.eq("user_id", user_id)
+                elif guest_session_id:
+                    q = q.eq("guest_session_id", guest_session_id)
+                else:
+                    return []
+            res = q.execute()
             if res.data is not None:
-                return [{**r, "audio_url": r.get("audio_url")} for r in res.data]
+                return _filter_calls(res.data, user_id, guest_session_id, include_all)
         except Exception as exc:
             logger.warning("Supabase list_calls failed; falling back to local JSON: %s", exc)
     with _LOCK:
-        return [{**c, "audio_url": c.get("audio_url")} for c in _read_local()["calls"]]
+        return _filter_calls(list(_read_local()["calls"]), user_id, guest_session_id, include_all)
 
 
 def save_call(record: dict[str, Any]) -> dict[str, Any]:
@@ -231,7 +277,13 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
     saved = {
         **record,
         "call_id": call_id,
+        "customer_name": record.get("customer_name") or record.get("name"),
         "audio_url": record.get("audio_url"),
+        "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
+        "action_items": record.get("action_items", record.get("actionItems", [])),
+        "user_id": record.get("user_id"),
+        "user_email": record.get("user_email"),
+        "guest_session_id": record.get("guest_session_id"),
         "created_at": record.get("created_at") or datetime.now(timezone.utc).isoformat(),
     }
 

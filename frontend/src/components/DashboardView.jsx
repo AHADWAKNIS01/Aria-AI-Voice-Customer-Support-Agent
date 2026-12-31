@@ -84,7 +84,7 @@ export default function DashboardView({
     if (totalCalls === 0) {
       return { totalCalls: 0, talkTime: '00:00', resolutionRate: 0 };
     }
-    const totalSeconds = calls.reduce((acc, c) => acc + (Number(c.durationSec) || 0), 0);
+    const totalSeconds = calls.reduce((acc, c) => acc + (Number(c.durationSec ?? c.duration_sec) || 0), 0);
     return { totalCalls, talkTime: formatTalkTime(totalSeconds), resolutionRate };
   }, [calls]);
 
@@ -240,7 +240,8 @@ export default function DashboardView({
             ) : (
               calls.map((call) => {
                 const cid = call.call_id || call.id;
-                const snippet = call.call_summary || call.transcript?.[0]?.text || call.notes || 'Conversation logged';
+                const displayName = call.customer_name || call.name || call.call_id || call.id;
+                const snippet = call.call_summary || call.summary || call.transcript?.[0]?.text || call.notes || 'Conversation logged';
                 const statusLabel = call.resolution_status || call.status || 'LOGGED';
                 return (
                   <div
@@ -261,7 +262,7 @@ export default function DashboardView({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-[13.5px] font-medium text-[#F3F4F6] truncate">
-                            {call.name || call.order_id || cid}
+                            {displayName}
                           </span>
                           <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-white/[0.07] text-[#9CA3AF] shrink-0">
                             {statusLabel}

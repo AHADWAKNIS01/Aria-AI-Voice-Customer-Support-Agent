@@ -22,7 +22,14 @@ import {
   Check
 } from 'lucide-react';
 
+import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
+
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+
+const parseTimeToSec = (ts) => {
+  const m = String(ts || '').match(/(\d+):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+};
 
 const STEPPER_STAGES = [
   { id: 'ready', label: 'Ready' },
@@ -215,6 +222,7 @@ const WaveformCanvas = ({ isActive, mode = 'aria' }) => {
 };
 
 export default function VoiceAssistantView({
+  user = null,
   orders,
   setOrders,
   onSaveCall,
@@ -261,6 +269,7 @@ export default function VoiceAssistantView({
   const handoffRef = useRef(null);
   const callIdRef = useRef(null);
   const callDurationRef = useRef(0);
+  const callStartMsRef = useRef(0);
 
   const streamRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -304,10 +313,11 @@ export default function VoiceAssistantView({
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcript]);
 
-  // Sync live orders from backend (zero-login evaluator persistence)
+  // Sync live orders from backend (scoped to logged-in user or guest session)
   const refreshOrders = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/orders`);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/api/orders`, { headers });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data) && data.length) setOrders(data);
@@ -535,6 +545,13 @@ export default function VoiceAssistantView({
     const allText = finalTranscript.map((m) => m.text).join(' ');
     const now = new Date();
     const timestamp = `${now.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
+    const maxTsSec = finalTranscript.reduce((mx, m) => Math.max(mx, parseTimeToSec(m.time || m.timestamp)), 0);
+    const elapsedSec = callStartMsRef.current ? Math.round((Date.now() - callStartMsRef.current) / 1000) : 0;
+    const computedDurationSec = Math.max(elapsedSec, callDurationRef.current, maxTsSec, 1);
+    callStartMsRef.current = 0;
+
+    const userDisplayName = user?.name || (user?.email ? user.email.split('@')[0] : null);
+    const callerName = finalOrder?.customer_name || handoff?.customer || userDisplayName || 'Guest Caller';
 
     const intentCode = inferIntent(finalTools, allText);
     const resolutionStatus = handoff
@@ -545,19 +562,28 @@ export default function VoiceAssistantView({
       ? 'UNRESOLVED'
       : 'RESOLVED';
 
-    const summary = handoff
+    const summaryRaw = handoff
       ? handoff.summary
       : finalTools.some((t) => t.name === 'cancel_order' && t.status === 200)
       ? `Customer asked to cancel ${finalOrder?.order_id || 'order'}. Order was in Processing, so it was cancelled.`
       : finalOrder
       ? `Verified ${finalOrder.customer_name} (${finalOrder.order_id}). Status: ${finalOrder.status}.`
       : `Call ended (${disposition}). Intent: ${intentCode}.`;
+    const summary = String(summaryRaw || '').trim() || `Call ended (${disposition}). Intent: ${intentCode}.`;
 
     const toolNames = [...new Set(finalTools.map((t) => t.name))];
+    const actionItems = handoff
+      ? [{ id: `${code}-1`, text: `Follow up: ${handoff.reason}`, done: false }]
+      : [];
+    const guestSid = user?.id ? null : getGuestSessionId();
 
     // Structured schema matching Datastraw spec + existing UI display fields
     const record = {
       call_id: code,
+      customer_name: callerName,
+      user_id: user?.id || null,
+      user_email: user?.email || null,
+      guest_session_id: guestSid,
       customer_intent: intentCode,
       order_id: finalOrder?.order_id || handoff?.order_id || null,
       customer_verified: Boolean(finalOrder),
@@ -572,10 +598,11 @@ export default function VoiceAssistantView({
       // Existing UI compatibility fields
       id: code.toLowerCase(),
       callCode: code,
-      name: finalOrder?.customer_name || handoff?.customer || 'Guest Caller',
+      name: callerName,
       status: handoff ? 'Escalated' : 'Completed',
       type: 'completed',
-      durationSec: Math.max(callDurationRef.current, 1),
+      durationSec: computedDurationSec,
+      duration_sec: computedDurationSec,
       timestamp,
       isTicking: false,
       avatarType: 'initials',
@@ -584,9 +611,7 @@ export default function VoiceAssistantView({
       aiQualityScore: handoff ? 80 : 92,
       summary,
       toolsUsed: finalTools,
-      actionItems: handoff
-        ? [{ id: `${code}-1`, text: `Follow up: ${handoff.reason}`, done: false }]
-        : [{ id: `${code}-1`, text: 'Logged in Call History', done: true }],
+      actionItems,
       transcript: finalTranscript.map((m) => ({
         time: m.time,
         speaker: m.speaker === 'ARIA' ? 'AI' : m.speaker,
@@ -598,6 +623,8 @@ export default function VoiceAssistantView({
 
     const apiPayload = {
       call_id: code,
+      customer_name: callerName,
+      guest_session_id: guestSid,
       customer_intent: intentCode,
       order_id: finalOrder?.order_id || handoff?.order_id || null,
       customer_verified: Boolean(finalOrder),
@@ -609,16 +636,17 @@ export default function VoiceAssistantView({
       voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
       call_summary: summary,
       audio_url: null,
-      duration_sec: Math.max(callDurationRef.current, 1),
+      duration_sec: computedDurationSec,
       transcript: record.transcript,
-      action_items: record.actionItems
+      action_items: actionItems
     };
 
     // 1. Create the call row FIRST so subsequent audio upload can update audio_url
+    const authHeaders = await getAuthHeaders();
     try {
       const saveRes = await fetch(`${API_BASE}/api/calls`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(apiPayload)
       });
       if (!saveRes.ok) console.warn(`POST /api/calls failed (${saveRes.status})`);
@@ -638,6 +666,7 @@ export default function VoiceAssistantView({
         fd.append('file', recordedBlob, `${code}.webm`);
         const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
           method: 'POST',
+          headers: authHeaders,
           body: fd
         });
         if (!upRes.ok) {
@@ -671,7 +700,7 @@ export default function VoiceAssistantView({
     }
     onSaveCall(record);
     onClearInitialContext?.();
-  }, [onSaveCall, onClearInitialContext, setStatus, stopAndBuildRecording, stopAudioPipeline]);
+  }, [onSaveCall, onClearInitialContext, setStatus, stopAndBuildRecording, stopAudioPipeline, user]);
 
   const sendTurn = useCallback(async ({ audioBlob = null, textOverride = null }) => {
     if (!callActiveRef.current) return;
@@ -999,6 +1028,7 @@ export default function VoiceAssistantView({
     const newCallId = `CALL-${Date.now().toString(36).toUpperCase()}-${(crypto.randomUUID?.().slice(0, 4) ?? Math.random().toString(36).slice(2, 6)).toUpperCase()}`;
     setCallId(newCallId);
     callIdRef.current = newCallId;
+    callStartMsRef.current = Date.now();
     setCallDurationSec(0);
     setIsMuted(false);
     setIsOnHold(false);

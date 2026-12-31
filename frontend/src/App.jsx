@@ -20,7 +20,7 @@ import { LoginPage, SignupPage } from './components/AuthPages.jsx';
 import AdminPortal from './components/AdminPortal.jsx';
 import { ORDERS_KEY, CALLS_KEY, USER_KEY, AI_CONFIG_KEY, readAiConfig } from './data/shared.js';
 import { INITIAL_ORDERS } from './data/catalog.js';
-import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow } from './lib/supabase.js';
+import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow, getAuthHeaders, getGuestSessionId } from './lib/supabase.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const SESSION_ONLY_KEY = 'aria_session_only_user';
@@ -150,23 +150,25 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load live zero-login orders, calls & settings from FastAPI backend (backend wins over stale localStorage)
+  // Refetch orders, calls & settings whenever auth user or admin scope changes
   useEffect(() => {
     let active = true;
     (async () => {
       try {
+        const authHeaders = await getAuthHeaders();
+        const adminScope = route === 'admin' && isAdminUser(user) ? '?scope=admin' : '';
         const [ordRes, callRes, cfgRes] = await Promise.all([
-          fetch(`${API_BASE}/api/orders`),
-          fetch(`${API_BASE}/api/calls`),
+          fetch(`${API_BASE}/api/orders${adminScope}`, { headers: authHeaders }),
+          fetch(`${API_BASE}/api/calls${adminScope}`, { headers: authHeaders }),
           fetch(`${API_BASE}/api/settings`)
         ]);
         if (active && ordRes.ok) {
           const data = await ordRes.json();
-          if (Array.isArray(data) && data.length) setOrders(data);
+          if (Array.isArray(data)) setOrders(data);
         }
         if (active && callRes.ok) {
           const data = await callRes.json();
-          if (Array.isArray(data)) setCalls(data);
+          if (Array.isArray(data)) setCalls(data.map(rowToCall));
         }
         if (active && cfgRes.ok) {
           const data = await cfgRes.json();
@@ -197,30 +199,25 @@ export default function App() {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [user?.id, route]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load Supabase session + data on mount and auth changes
+  // Load Supabase session + profile on mount and auth changes
   const loadSupabaseData = async (authUser) => {
     if (!supabase) return;
     try {
       const { data: cfg } = await supabase.from('ai_config').select('*').eq('id', 1).maybeSingle();
       if (cfg) setAiConfig((prev) => ({ ...prev, ...rowToAiConfig(cfg) }));
       if (!authUser) return;
-      const [{ data: profile }, { data: dbCalls }] = await Promise.all([
-        supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle(),
-        supabase.from('calls').select('*').order('created_at', { ascending: false })
-      ]);
-      if (profile) {
-        setUser({
-          id: authUser.id,
-          name: profile.full_name || authUser.email?.split('@')[0] || 'User',
-          email: profile.email || authUser.email,
-          goal: profile.skin_goal || 'Radiance',
-          role: profile.role || 'user',
-          app_metadata: authUser.app_metadata || {}
-        });
-      }
-      if (dbCalls?.length) setCalls(dbCalls.map(rowToCall));
+      const { data: profile } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
+      const nextUser = {
+        id: authUser.id,
+        name: profile?.full_name || authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'User',
+        email: profile?.email || authUser.email,
+        goal: profile?.skin_goal || 'Radiance',
+        role: profile?.role || 'user',
+        app_metadata: authUser.app_metadata || {}
+      };
+      setUser(nextUser);
     } catch {}
   };
 
@@ -293,9 +290,15 @@ export default function App() {
 
   const handleSaveCall = async (record) => {
     const key = record.call_id || record.id;
-    setCalls((prev) => [record, ...prev.filter((c) => (c.call_id || c.id) !== key)]);
+    const enriched = {
+      ...record,
+      user_id: user?.id || record.user_id || null,
+      user_email: user?.email || record.user_email || null,
+      guest_session_id: user?.id ? null : (record.guest_session_id || getGuestSessionId())
+    };
+    setCalls((prev) => [enriched, ...prev.filter((c) => (c.call_id || c.id) !== key)]);
     if (supabase && user?.id) {
-      await supabase.from('calls').insert(callToRow(record, user.id)).then(({ error }) => {
+      await supabase.from('calls').upsert(callToRow(enriched, user.id), { onConflict: 'call_id' }).then(({ error }) => {
         if (error) showToast(`DB save failed: ${error.message}`);
       });
     }
@@ -377,6 +380,8 @@ export default function App() {
   const handleLogout = async () => {
     if (supabase) await supabase.auth.signOut().catch(() => {});
     try { sessionStorage.removeItem(SESSION_ONLY_KEY); } catch {}
+    setCalls([]);
+    setOrders(INITIAL_ORDERS);
     setUser(null);
     setShowProfileMenu(false);
     navigate('/');
@@ -744,6 +749,7 @@ export default function App() {
 
           {activeNav === 'Voice Assistant' && (
             <VoiceAssistantView
+              user={user}
               orders={orders}
               setOrders={handleSetOrders}
               onSaveCall={handleSaveCall}
@@ -758,6 +764,7 @@ export default function App() {
 
           {activeNav === 'Call History' && (
             <CallHistoryView
+              user={user}
               calls={calls}
               selectedCallId={selectedCallId}
               onOpenCall={handleOpenCall}

@@ -28,6 +28,29 @@ const formatTime = (totalSeconds) => {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
+const parseTimeToSec = (ts) => {
+  const m = String(ts || '').match(/(\d+):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : 0;
+};
+
+const getCallDurationSec = (call) => {
+  const direct = Number(call?.durationSec ?? call?.duration_sec) || 0;
+  if (direct > 0) return direct;
+  const turns = Array.isArray(call?.transcript) ? call.transcript : [];
+  return turns.reduce((mx, line) => Math.max(mx, parseTimeToSec(line.time || line.timestamp), Number(line.sec) || 0), 0);
+};
+
+const getCallDisplayId = (call) => call?.call_id ?? call?.callCode ?? call?.id ?? '—';
+
+const getCallSummary = (call) => {
+  const raw = String(call?.call_summary || call?.summary || call?.notes || '').trim();
+  if (raw && raw.toLowerCase() !== 'summary pending.') return raw;
+  const intent = call?.customer_intent ? `Intent: ${call.customer_intent}.` : '';
+  const ord = call?.order_id ? ` Order: ${call.order_id}.` : '';
+  const res = call?.resolution_status ? ` Status: ${call.resolution_status}.` : '';
+  return (`${intent}${ord}${res}`).trim() || 'Call completed.';
+};
+
 const WAVE_BARS = [
   24, 38, 22, 48, 62, 34, 52, 74, 44, 68, 86, 56, 78, 94, 64, 42,
   72, 88, 52, 38, 66, 92, 78, 54, 40, 60, 82, 68, 46, 30, 56, 74,
@@ -81,7 +104,7 @@ const buildActionItems = (call) => {
     : Array.isArray(call.action_items) && call.action_items.length > 0
     ? call.action_items
     : [];
-  return items;
+  return items.filter((it) => String(it?.text || '').trim().toLowerCase() !== 'logged in call history');
 };
 
 const AvatarCircle = ({ name, type }) => {
@@ -114,7 +137,7 @@ const AvatarCircle = ({ name, type }) => {
   );
 };
 
-export default function CallHistoryView({ calls, selectedCallId = null, onOpenCall, onOpenLive }) {
+export default function CallHistoryView({ user = null, calls, selectedCallId = null, onOpenCall, onOpenLive }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [selectedId, setSelectedId] = useState(selectedCallId || getCid(calls[0]) || null);
@@ -209,7 +232,8 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
   }, [selectedCall]);
   const canPlay = Boolean(storedAudioSrc || playableText);
   const speed = SPEEDS[speedIdx];
-  const totalSec = Math.max(1, audioDuration || selectedCall?.durationSec || 60);
+  const hasAudioDuration = Number.isFinite(audioDuration) && audioDuration > 0;
+  const totalSec = hasAudioDuration ? audioDuration : 0;
 
   // Reset playback when switching selected call
   useEffect(() => {
@@ -242,7 +266,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
   // KPI metrics derived from live calls array
   const metrics = useMemo(() => {
     const { total, resolved, resolutionRate } = computeCallMetrics(calls);
-    const sumSec = calls.reduce((acc, c) => acc + (c.durationSec || 0), 0);
+    const sumSec = calls.reduce((acc, c) => acc + getCallDurationSec(c), 0);
     const avgSec = total ? sumSec / total : 0;
     const positive = calls.filter(
       (c) => (c.sentiment || 'Positive').toLowerCase() === 'positive'
@@ -269,13 +293,13 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
       ['ID', 'Caller', 'Status', 'Sentiment', 'Duration', 'Timestamp', 'Summary'].join(','),
       ...filteredCalls.map((c) =>
         [
-          c.callCode || `ARIA-${c.id}`,
-          `"${(c.name || '').replace(/"/g, '""')}"`,
+          getCallDisplayId(c),
+          `"${(c.customer_name || c.name || '').replace(/"/g, '""')}"`,
           c.status || '',
           c.sentiment || 'Positive',
-          formatTime(c.durationSec),
+          formatTime(getCallDurationSec(c)),
           `"${(c.timestamp || 'Today').replace(/"/g, '""')}"`,
-          `"${(c.summary || c.notes || '').replace(/\n/g, ' ').replace(/"/g, '""')}"`
+          `"${getCallSummary(c).replace(/\n/g, ' ').replace(/"/g, '""')}"`
         ].join(',')
       )
     ];
@@ -331,7 +355,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
   };
 
   const handleScrub = (e) => {
-    if (!audioSrc || !audioRef.current) return;
+    if (!audioSrc || !audioRef.current || !hasAudioDuration) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const target = ratio * totalSec;
@@ -339,7 +363,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
     setCurrentSec(target);
   };
 
-  const progressRatio = Math.max(0, Math.min(1, currentSec / totalSec));
+  const progressRatio = hasAudioDuration ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0;
   const transcriptLines = selectedCall ? buildTranscript(selectedCall) : [];
   const actionItems = selectedCall ? buildActionItems(selectedCall) : [];
 
@@ -471,10 +495,10 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                     <AvatarCircle name={call.name} type={call.avatarType} />
                     <div className="min-w-0">
                       <div className="text-[13px] font-medium text-[#F3F4F6] truncate">
-                        {call.name}
+                        {call.customer_name || call.name || getCallDisplayId(call)}
                       </div>
                       <div className="text-[11px] text-[#9CA3AF] tabular-nums mt-0.5">
-                        {formatTime(call.durationSec)}
+                        {formatTime(getCallDurationSec(call))}
                       </div>
                     </div>
                   </div>
@@ -500,15 +524,15 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-[18px] font-semibold text-[#F3F4F6] leading-tight">
-                    {selectedCall.name}
+                    {selectedCall.customer_name || selectedCall.name || getCallDisplayId(selectedCall)}
                   </h3>
                   <div className="text-[11.5px] text-[#9CA3AF] mt-0.5">
-                    {selectedCall.timestamp || 'Today'} · ID #{selectedCall.callCode || `ARIA-${selectedCall.id}`}
+                    {selectedCall.timestamp || 'Today'} · ID #{getCallDisplayId(selectedCall)}
                   </div>
                 </div>
                 <div className="flex items-center gap-2.5 shrink-0">
                   <span className="text-[15px] font-medium text-[#D1D5DB] tabular-nums">
-                    {formatTime(selectedCall.durationSec)}
+                    {formatTime(getCallDurationSec(selectedCall))}
                   </span>
                   <button
                     type="button"
@@ -605,7 +629,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
 
                     <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
                       <span>
-                        {audioError ? 'Recording failed to load' : `${formatTime(currentSec)} / ${formatTime(totalSec)}`}
+                        {audioError ? 'Recording failed to load' : `${formatTime(currentSec)} / ${hasAudioDuration ? formatTime(totalSec) : '--:--'}`}
                       </span>
                       <div className="flex items-center gap-2.5">
                         <button
@@ -710,7 +734,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                             : 'bg-teal-500/15 border border-teal-400/35 text-teal-200'
                         }`}
                       >
-                        {isAI ? 'ARIA' : String(selectedCall.name || selectedCall.customer_name || 'Guest').split(' ')[0]}
+                        {isAI ? 'ARIA' : String(selectedCall.customer_name || selectedCall.name || user?.name || user?.email?.split('@')[0] || 'Caller').split(' ')[0]}
                       </span>
                       <div className="flex-1 min-w-0">
                         <p className="text-[#E5E7EB]">{line.text}</p>
@@ -746,7 +770,7 @@ export default function CallHistoryView({ calls, selectedCallId = null, onOpenCa
                 <div className="flex items-start gap-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#A855F7] shadow-[0_0_8px_#A855F7] mt-1.5 shrink-0" />
                   <p className="text-[12.5px] text-[#D1D5DB] leading-relaxed">
-                    {selectedCall.summary || selectedCall.notes || 'Summary pending.'}
+                    {getCallSummary(selectedCall)}
                   </p>
                 </div>
                 {selectedCall.aiQualityScore != null && (
