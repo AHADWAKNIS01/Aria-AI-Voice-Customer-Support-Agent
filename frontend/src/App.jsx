@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Menu,
   X,
@@ -79,7 +79,21 @@ const AriaLogoMark = () => (
   />
 );
 
+const mergeOrdersWithSeed = (rows) => {
+  const byId = new Map();
+  for (const seed of INITIAL_ORDERS) {
+    byId.set(String(seed.order_id).toUpperCase(), seed);
+  }
+  if (Array.isArray(rows)) {
+    for (const r of rows) {
+      if (r?.order_id) byId.set(String(r.order_id).toUpperCase(), r);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => String(a.order_id).localeCompare(String(b.order_id)));
+};
+
 export default function App() {
+  const loadSeqRef = useRef(0);
   const [orders, setOrders] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(ORDERS_KEY) || 'null');
@@ -152,27 +166,33 @@ export default function App() {
 
   // Refetch orders, calls & settings whenever auth user or admin scope changes
   useEffect(() => {
+    const seq = ++loadSeqRef.current;
     let active = true;
+    const isCurrent = () => active && seq === loadSeqRef.current;
     (async () => {
       try {
         const authHeaders = await getAuthHeaders();
+        if (!isCurrent()) return;
         const adminScope = route === 'admin' && isAdminUser(user) ? '?scope=admin' : '';
         const [ordRes, callRes, cfgRes] = await Promise.all([
           fetch(`${API_BASE}/api/orders${adminScope}`, { headers: authHeaders }),
           fetch(`${API_BASE}/api/calls${adminScope}`, { headers: authHeaders }),
           fetch(`${API_BASE}/api/settings`)
         ]);
-        if (active && ordRes.ok) {
+        if (!isCurrent()) return;
+        if (ordRes.ok) {
           const data = await ordRes.json();
-          if (Array.isArray(data)) setOrders(data);
+          if (isCurrent()) {
+            setOrders(Array.isArray(data) && data.length > 0 ? mergeOrdersWithSeed(data) : mergeOrdersWithSeed([]));
+          }
         }
-        if (active && callRes.ok) {
+        if (callRes.ok) {
           const data = await callRes.json();
-          if (Array.isArray(data)) setCalls(data.map(rowToCall));
+          if (isCurrent() && Array.isArray(data)) setCalls(data.map(rowToCall));
         }
-        if (active && cfgRes.ok) {
+        if (cfgRes.ok) {
           const data = await cfgRes.json();
-          if (data && typeof data === 'object') {
+          if (isCurrent() && data && typeof data === 'object') {
             setAiConfig((prev) => ({
               ...prev,
               speed: data.speed != null ? Number(data.speed) : prev.speed,
@@ -195,7 +215,7 @@ export default function App() {
           }
         }
       } catch {
-        // Backend offline — keep local seed/cache
+        // Backend offline — keep seed/cached orders
       }
     })();
     return () => { active = false; };

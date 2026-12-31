@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 
 import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
+import { INITIAL_ORDERS } from '../data/catalog.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -1275,8 +1276,8 @@ export default function VoiceAssistantView({
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(147,51,234,0.08)_0%,transparent_70%)]" />
 
           {!callActive ? (
-            <div className="flex-1 flex flex-col items-center justify-center p-6 overflow-y-auto relative z-10">
-              <div className="w-16 h-16 rounded-2xl bg-[#1A1C24] border border-purple-500/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.28)] mb-4">
+            <div className="flex-1 flex flex-col items-center justify-start px-6 pt-8 pb-6 overflow-y-auto relative z-10">
+              <div className="w-16 h-16 shrink-0 rounded-2xl bg-[#1A1C24] border border-purple-500/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.28)] mb-4">
                 <img src="/aria-logo.png" alt="ARIA" className="w-10 h-10 object-contain" />
               </div>
               <h2 className="text-[22px] sm:text-[26px] font-semibold text-[#F3F4F6] text-center">ARIA Voice Assistant</h2>
@@ -1314,11 +1315,13 @@ export default function VoiceAssistantView({
 
               <div className="w-full max-w-3xl mt-6">
                 <div className="flex items-center justify-between mb-2 px-1 text-[11px]">
-                  <span className="font-semibold uppercase tracking-wider text-[#9CA3AF]">Sample Orders (Click to copy)</span>
+                  <span className="font-semibold uppercase tracking-wider text-[#9CA3AF]">
+                    Sample Orders (Click to copy){!orders?.length ? ' · Offline Demo' : ''}
+                  </span>
                   <span className="text-[#5EEAD4]">ID · Last 4 phone digits</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {orders.map((ord) => (
+                  {(orders?.length ? orders : INITIAL_ORDERS).map((ord) => (
                     <button
                       key={ord.order_id}
                       type="button"

@@ -118,15 +118,30 @@ def _write_local(data: dict[str, Any]) -> None:
 # ---------------- Orders ----------------
 
 def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
+    def _is_shared_seed(o: dict[str, Any]) -> bool:
+        return not o.get("user_id") and str(o.get("order_id") or "").upper() in SEED_ORDER_IDS
+
     if include_all:
-        return list(rows)
-    if user_id:
-        return [o for o in rows if str(o.get("user_id") or "") == user_id]
-    return [
-        o for o in rows
-        if (guest_session_id and str(o.get("guest_session_id") or "") == guest_session_id)
-        or (not o.get("user_id") and str(o.get("order_id") or "").upper() in SEED_ORDER_IDS)
-    ]
+        selected = list(rows)
+    elif user_id:
+        selected = [o for o in rows if str(o.get("user_id") or "") == user_id or _is_shared_seed(o)]
+    else:
+        selected = [
+            o for o in rows
+            if (guest_session_id and str(o.get("guest_session_id") or "") == guest_session_id)
+            or _is_shared_seed(o)
+        ]
+
+    # Dedupe by order_id (real DB / non-empty status row wins, sorted by order_id)
+    deduped: dict[str, dict[str, Any]] = {}
+    for o in selected:
+        oid = str(o.get("order_id") or "").upper()
+        if not oid:
+            continue
+        prev = deduped.get(oid)
+        if prev is None or (user_id and str(o.get("user_id") or "") == user_id):
+            deduped[oid] = o
+    return sorted(deduped.values(), key=lambda x: str(x.get("order_id") or ""))
 
 
 def list_orders(
@@ -137,10 +152,7 @@ def list_orders(
     sb = _get_supabase()
     if sb:
         try:
-            q = sb.table("orders").select("*").order("order_id")
-            if not include_all and user_id:
-                q = q.eq("user_id", user_id)
-            res = q.execute()
+            res = sb.table("orders").select("*").order("order_id").execute()
             if res.data is not None:
                 return _filter_orders(res.data, user_id, guest_session_id, include_all)
         except Exception as exc:
