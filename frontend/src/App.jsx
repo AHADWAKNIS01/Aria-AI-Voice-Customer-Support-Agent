@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   Menu,
   X,
@@ -13,12 +13,19 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import DashboardView from './components/DashboardView.jsx';
-import CallHistoryView from './components/CallHistoryView.jsx';
-import VoiceAssistantView from './components/VoiceAssistantView.jsx';
 import LandingPage from './components/LandingPage.jsx';
 import { LoginPage, SignupPage } from './components/AuthPages.jsx';
-import AdminPortal from './components/AdminPortal.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
+
+const CallHistoryView = lazy(() => import('./components/CallHistoryView.jsx'));
+const VoiceAssistantView = lazy(() => import('./components/VoiceAssistantView.jsx'));
+const AdminPortal = lazy(() => import('./components/AdminPortal.jsx'));
+
+const ROUTE_FALLBACK = (
+  <div className="min-h-screen bg-[#0A0B0F] flex items-center justify-center text-sm text-white/60">
+    Loading...
+  </div>
+);
 import { ORDERS_KEY, CALLS_KEY, USER_KEY, AI_CONFIG_KEY, readAiConfig } from './data/shared.js';
 import { INITIAL_ORDERS } from './data/catalog.js';
 import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow, getAuthHeaders, getGuestSessionId } from './lib/supabase.js';
@@ -476,40 +483,42 @@ export default function App() {
         redirectTo={user ? '/user/dashboard' : '/admin/login'}
         onRedirect={(path) => navigate(path, { replace: true })}
       >
-        <AdminPortal
-          user={user}
-          orders={orders}
-          setOrders={handleSetOrders}
-          calls={calls}
-          setCalls={setCalls}
-          aiConfig={aiConfig}
-          onConfigChange={handleConfigChange}
-          onRefreshCalls={handleRefreshAdminCalls}
-          onBackToSite={() => navigate('/')}
-          onLogout={handleLogout}
-          onResetAllData={async () => {
-            try {
-              const headers = {};
-              if (supabase) {
-                const { data } = await supabase.auth.getSession();
-                if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+        <Suspense fallback={ROUTE_FALLBACK}>
+          <AdminPortal
+            user={user}
+            orders={orders}
+            setOrders={handleSetOrders}
+            calls={calls}
+            setCalls={setCalls}
+            aiConfig={aiConfig}
+            onConfigChange={handleConfigChange}
+            onRefreshCalls={handleRefreshAdminCalls}
+            onBackToSite={() => navigate('/')}
+            onLogout={handleLogout}
+            onResetAllData={async () => {
+              try {
+                const headers = {};
+                if (supabase) {
+                  const { data } = await supabase.auth.getSession();
+                  if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
+                }
+                const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST', headers });
+                if (res.ok) {
+                  const data = await res.json();
+                  if (Array.isArray(data.orders)) setOrders(data.orders);
+                }
+              } catch {
+                setOrders(INITIAL_ORDERS);
               }
-              const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST', headers });
-              if (res.ok) {
-                const data = await res.json();
-                if (Array.isArray(data.orders)) setOrders(data.orders);
-              }
-            } catch {
-              setOrders(INITIAL_ORDERS);
-            }
-            setCalls([]);
-          }}
-          onNotify={(m) => showToast(m)}
-          initialTab={adminTab}
-          selectedCallIdProp={selectedCallId}
-          onTabChange={(tabId) => navigate(ADMIN_TAB_TO_PATH[tabId] || '/admin/dashboard')}
-          skipInternalAuth
-        />
+              setCalls([]);
+            }}
+            onNotify={(m) => showToast(m)}
+            initialTab={adminTab}
+            selectedCallIdProp={selectedCallId}
+            onTabChange={(tabId) => navigate(ADMIN_TAB_TO_PATH[tabId] || '/admin/dashboard')}
+            skipInternalAuth
+          />
+        </Suspense>
         {toastBanner}
       </ProtectedRoute>
     );
@@ -772,28 +781,32 @@ export default function App() {
           )}
 
           {activeNav === 'Voice Assistant' && (
-            <VoiceAssistantView
-              user={user}
-              orders={orders}
-              setOrders={handleSetOrders}
-              onSaveCall={handleSaveCall}
-              onNotify={(msg) => showToast(msg)}
-              autoStartSignal={autoStartSignal}
-              onClearAutoStart={() => setAutoStartSignal(null)}
-              initialCallContext={initialCallContext}
-              onClearInitialContext={() => setInitialCallContext(null)}
-              aiConfig={aiConfig}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <VoiceAssistantView
+                user={user}
+                orders={orders}
+                setOrders={handleSetOrders}
+                onSaveCall={handleSaveCall}
+                onNotify={(msg) => showToast(msg)}
+                autoStartSignal={autoStartSignal}
+                onClearAutoStart={() => setAutoStartSignal(null)}
+                initialCallContext={initialCallContext}
+                onClearInitialContext={() => setInitialCallContext(null)}
+                aiConfig={aiConfig}
+              />
+            </Suspense>
           )}
 
           {activeNav === 'Call History' && (
-            <CallHistoryView
-              user={user}
-              calls={calls}
-              selectedCallId={selectedCallId}
-              onOpenCall={handleOpenCall}
-              onOpenLive={() => navigate('/user/voice')}
-            />
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <CallHistoryView
+                user={user}
+                calls={calls}
+                selectedCallId={selectedCallId}
+                onOpenCall={handleOpenCall}
+                onOpenLive={() => navigate('/user/voice')}
+              />
+            </Suspense>
           )}
         </div>
       </div>
