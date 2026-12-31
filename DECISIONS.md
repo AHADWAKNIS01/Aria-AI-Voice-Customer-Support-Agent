@@ -1,32 +1,30 @@
 # Decisions
 
-This file explains the main choices I made while building Aria for Aura Skincare.
+This note explains the main choices I made while building Aria for Aura Skincare.
 
-## Who uses this
+## Who Uses This
 
-There are two users:
+- **Customers:** Open the site and call Aria at `/user/voice` with no login needed. They want fast order updates, cancellations, or policy answers in English, Hindi, or Hinglish.
+- **Aura's support manager:** Signs into `/admin/dashboard` (restricted to `ADMIN_EMAILS` via Supabase Auth) to track calls, play back recordings, update orders, and change Aria's voice settings.
 
-- **Customers:** They open the site, click into `/user/voice`, and talk to Aria with no login. They usually want quick order tracking, cancellation help, or policy answers in English, Hindi, or Hinglish.
-- **Aura's support manager:** They sign into `/admin/dashboard` to watch follow-ups, read call logs and recordings, check orders, and tweak Aria's voice, tone, language, speed, and custom instructions.
+## 3 Key Choices & What I Rejected
 
-## 3 decisions I made (and what I rejected)
-
-1. **FastAPI + Sarvam AI + Groq pipeline instead of Gemini Live or browser `speechSynthesis`**
-   I split each turn into Sarvam `saaras:v4` (STT with `codemix` mode and product keyterms), Groq `openai/gpt-oss-120b` with a `sarvam-105b` fallback (LLM + tool calling), and Sarvam `bulbul:v4-flash` (TTS). I rejected browser `speechSynthesis` because Hindi and Hinglish voices sounded robotic and varied by device. I also skipped a single end-to-end realtime model like Gemini Live so I could swap LLM providers, keep API keys in Python, and log per-step latency (`stt_ms`, `llm_ms`, `tts_ms`).
+1. **FastAPI + Sarvam AI + Groq instead of Gemini Live or browser `speechSynthesis`**
+   I split each turn into Sarvam `saaras:v4` (STT), Groq `openai/gpt-oss-120b` with `sarvam-105b` fallback (LLM + tool calling), and Sarvam `bulbul:v4-flash` (TTS). I rejected browser `speechSynthesis` because Hindi and Hinglish voices sounded flat and changed across devices. Splitting the steps also lets me keep API keys on the backend, swap LLM providers, and measure `stt_ms`, `llm_ms`, and `tts_ms` separately.
 
 2. **Zero-login customer calls instead of login-gated calls**
-   `/user/dashboard`, `/user/voice`, and `/user/history` open right away without an account, while `/admin/*` requires Supabase Auth plus an admin check (`app_metadata.role === 'admin'` or `VITE_ADMIN_EMAILS`). I rejected gating customer calls behind signup because a real buyer checking a delayed order will drop off if forced to register. For order privacy, callers verify with `order_id` plus the last 4 phone digits.
+   `/user/dashboard`, `/user/voice`, and `/user/history` work immediately without an account, while `/admin/*` uses Supabase Auth and redirects unauthorized users out silently. I rejected forcing customers to sign up because a shopper checking a delayed order will leave if asked to register first. Order privacy is handled by checking `order_id` + last 4 phone digits.
 
-3. **Backend code checks for tools + Supabase with JSON fallback**
-   `cancel_order` and `get_order_details` in `backend/tools.py` enforce verification, explicit confirmation (`confirmed=True`), and `status == "Processing"` in Python, returning `403`, `409`, or `422` instead of trusting prompt text alone. I also kept a `backend/data/store.json` fallback behind Supabase in `backend/store.py` so the demo still runs if someone clones the repo without setting up Supabase tables.
+3. **Python code checks for rules instead of prompt-only rules**
+   `get_order_details` and `cancel_order` in `backend/tools.py` check verification, explicit confirmation, and `status == "Processing"` in Python and return `403`, `409`, or `422` when blocked. Prompt text alone can slip when a caller pushes back. I also kept a `backend/data/store.json` fallback so local demos still work without Supabase tables.
 
-## 1 thing AI got wrong and how I caught it
+## 1 Bug AI Got Wrong & How I Caught It
 
-In `frontend/src/components/AuthPages.jsx`, the generated `LoginPage` did not pass `app_metadata` onto the `user` object after `signInWithPassword`. Since `isAdminUser()` in `App.jsx` checks `u.app_metadata?.role === 'admin'`, a real admin account failed the role check right after login and saw "Admin access required" until a full reload re-fetched session data. The same file also used a weak `email.includes('@')` check and showed a raw Supabase free-tier note ("2/hr") in the user-facing error banner. I caught it while testing admin auth, then fixed it in commit `e9501f1` by passing `app_metadata`, adding an email regex check, and keeping the free-tier note inside a dev-only console warning.
+When recording calls, the generated `finalizeCall()` uploaded the `.webm` file to `POST /api/calls/{call_id}/audio` **before** creating the call row with `POST /api/calls`. On top of that, `backend/main.py` hid upload/update errors behind `except: pass`, and `frontend/src/lib/supabase.js` dropped `audio_url` in both `callToRow` and `rowToCall`. So every call looked saved, but playback showed only the AI summary. I caught it while inspecting live calls in Call History and fixed the order (`POST /api/calls` first, then upload), called `recorder.requestData()` before stopping, replaced `except: pass` with `logger.warning`, and kept `audio_url` in both Supabase mappers.
 
-## What breaks first at 50 calls at once
+## What Breaks First at 50 Concurrent Calls
 
-- **STT/LLM/TTS rate limits:** Every voice turn makes three external HTTP calls (Sarvam STT, Groq or Sarvam LLM, Sarvam TTS). Free-tier quotas will hit HTTP 429 fast.
-- **No timeouts or retries on queues, and one blocking layer:** `httpx` calls run asynchronously, but `store.py` reads and writes `backend/data/store.json` synchronously under a single-process `threading.Lock()`. Multiple workers or concurrent writes can cause race conditions and lost updates.
-- **Audio uploads and local disk fallback:** Recordings up to 10 MB upload to `POST /api/calls/{call_id}/audio`. If Supabase Storage fails or isn't set, files pile up in `backend/recordings/*.webm`, which won't work well across restarts or multiple instances.
-- **Extra DB reads:** `get_order()` calls `list_orders()` and scans every row in Python instead of filtering by `order_id` in Supabase.
+- **API rate limits:** Each voice turn calls Sarvam STT, Groq/Sarvam LLM, and Sarvam TTS, so free-tier limits will return HTTP `429` quickly.
+- **Render single-worker cold starts:** One free-tier worker sleeping after idle time causes slow first replies and stalls under parallel audio uploads.
+- **Storage and upload load:** Up to 10 MB WebM uploads per call need Supabase Storage and background handling instead of local disk writes.
+- **JSON fallback race conditions:** `backend/data/store.json` uses a single-process lock and is only safe for one worker, not multiple instances writing at once.
