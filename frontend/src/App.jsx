@@ -492,8 +492,8 @@ export default function App() {
           user={user}
           orders={orders}
           onOrderCreated={(ord) => handleSetOrders((prev) => [ord, ...prev.filter((o) => o.order_id !== ord.order_id)])}
-          onGoLogin={() => { setPendingPath('/user/dashboard'); navigate('/login'); }}
-          onGoSignup={() => { setPendingPath('/user/dashboard'); navigate('/signup'); }}
+          onGoLogin={() => { setPendingPath(null); navigate('/admin/login'); }}
+          onGoSignup={() => { setPendingPath(null); navigate('/admin/signup'); }}
           onGoApp={() => navigate('/user/voice')}
           onGoAdmin={() => openAdmin('/admin/dashboard')}
           onNotify={(m) => showToast(m)}
