@@ -393,6 +393,7 @@ export default function AdminPortal({
   const [callPlaySec, setCallPlaySec] = useState(0);
   const [callPlaySpeed, setCallPlaySpeed] = useState(1.0);
   const [showToolTrace, setShowToolTrace] = useState(true);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
@@ -793,17 +794,13 @@ export default function AdminPortal({
     <style>{`
       :root { --glass-opacity: ${glassOpacityValue}; }
       .aria-glass {
-        background: rgba(255, 255, 255, var(--glass-opacity));
-        backdrop-filter: blur(20px) saturate(145%);
-        -webkit-backdrop-filter: blur(20px) saturate(145%);
+        background: #14161D;
         border: 1px solid rgba(255, 255, 255, 0.08);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
       }
       .aria-glass-strong {
-        background: rgba(20, 22, 30, 0.9);
-        backdrop-filter: blur(24px) saturate(150%);
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 24px 60px rgba(0,0,0,0.65);
+        background: #161922;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       }
       @keyframes shakeX { 0%,100%{transform:translateX(0)} 20%,60%{transform:translateX(-7px)} 40%,80%{transform:translateX(7px)} }
       .animate-shake { animation: shakeX 0.42s ease-in-out; }
@@ -828,7 +825,7 @@ export default function AdminPortal({
       <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased flex items-center justify-center p-4">
         {styleBlock}
         {ambientBackdrop}
-        <div className="relative z-10 max-w-md w-full aria-glass rounded-2xl p-6 text-center space-y-4">
+        <div className="relative z-10 max-w-md w-full aria-glass rounded-xl p-6 text-center space-y-4">
           <div className="flex justify-center"><AriaLogo size={30} showBadge /></div>
           <h1 className="text-[20px] font-semibold text-white">Admin access required</h1>
           <p className="text-[12.5px] text-[#9CA3AF]">Please sign in with an authorized admin account to open the console.</p>
@@ -911,7 +908,7 @@ export default function AdminPortal({
                     type="button"
                     onClick={() => { changePage(item.id); setMobileSidebarOpen(false); }}
                     className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-medium transition-all cursor-pointer ${
-                      active ? 'bg-gradient-to-r from-purple-600 to-violet-500 text-white shadow-[0_0_18px_rgba(168,85,247,0.4)]' : 'text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
+                      active ? 'bg-gradient-to-r from-purple-600 to-violet-500 text-white shadow-sm' : 'text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
@@ -995,7 +992,7 @@ export default function AdminPortal({
                 })().map((kpi) => {
                   const Icon = kpi.icon;
                   return (
-                    <div key={kpi.label} className="aria-glass rounded-2xl p-4 flex flex-col justify-between gap-2">
+                    <div key={kpi.label} className="aria-glass rounded-xl p-4 flex flex-col justify-between gap-2">
                       <div className="flex items-center justify-between text-[#9CA3AF] text-[12px]"><span>{kpi.label}</span><Icon className="w-4 h-4 text-[#C084FC]" /></div>
                       <div className="flex items-end justify-between">
                         <span className="text-[28px] font-semibold text-white tabular-nums leading-none">{kpi.value}</span>
@@ -1006,7 +1003,7 @@ export default function AdminPortal({
                 })}
               </div>
 
-              <div className="aria-glass rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-purple-400/30" style={{ background: 'linear-gradient(100deg, rgba(147,51,234,0.14), rgba(99,102,241,0.08), rgba(45,212,191,0.1))' }}>
+              <div className="aria-glass rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-purple-400/30" style={{ background: 'linear-gradient(100deg, rgba(147,51,234,0.14), rgba(99,102,241,0.08), rgba(45,212,191,0.1))' }}>
                 <div className="space-y-2.5">
                   <div className="text-[12px] font-semibold uppercase tracking-wider text-[#5EEAD4] flex items-center gap-1.5"><Zap className="w-3.5 h-3.5" />Live AI Voice Config ({savedConfig.version})</div>
                   <div className="flex flex-wrap gap-2 text-[12px]">
@@ -1023,7 +1020,7 @@ export default function AdminPortal({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-7 aria-glass rounded-2xl p-5">
+                <div className="lg:col-span-7 aria-glass rounded-xl p-5">
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h2 className="text-[15px] font-semibold text-white">Call Volume &amp; AI Resolution Trend</h2>
@@ -1064,7 +1061,7 @@ export default function AdminPortal({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 aria-glass rounded-2xl p-5 flex flex-col justify-between gap-4">
+                <div className="lg:col-span-5 aria-glass rounded-xl p-5 flex flex-col justify-between gap-4">
                   <h2 className="text-[15px] font-semibold text-white">Sentiment &amp; Intent Breakdown</h2>
                   <div className="flex items-center gap-5">
                     <svg viewBox="0 0 100 100" className="w-28 h-28 shrink-0 -rotate-90">
@@ -1107,7 +1104,7 @@ export default function AdminPortal({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-7 aria-glass rounded-2xl p-5">
+                <div className="lg:col-span-7 aria-glass rounded-xl p-5">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold text-white">Recent Customer Calls</h2>
                     <button type="button" onClick={() => changePage('calls')} className="text-[12px] text-[#C084FC] hover:underline cursor-pointer">View All →</button>
@@ -1132,7 +1129,7 @@ export default function AdminPortal({
                     })}
                   </div>
                 </div>
-                <div className="lg:col-span-5 aria-glass rounded-2xl p-5">
+                <div className="lg:col-span-5 aria-glass rounded-xl p-5">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold text-white">Recent Aura Skincare Orders</h2>
                     <button type="button" onClick={() => setActivePage('orders')} className="text-[12px] text-[#5EEAD4] hover:underline cursor-pointer">Manage →</button>
@@ -1159,7 +1156,7 @@ export default function AdminPortal({
           {/* PAGE: AI VOICE MANAGER */}
           {activePage === 'voice-manager' && (
             <div className="space-y-4">
-              <div className="aria-glass rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="aria-glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className="text-[13px] text-[#D1D5DB]">Active Version: <strong className="text-white tabular-nums">{savedConfig.version}</strong></span>
                   {hasUnsavedChanges
@@ -1170,7 +1167,7 @@ export default function AdminPortal({
                   <button type="button" onClick={() => { setDraftConfig({ ...DEFAULT_AI_CONFIG, version: savedConfig.version }); onNotify?.('Draft reset to defaults'); }} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer">
                     <RotateCcw className="w-3.5 h-3.5" />Reset Defaults
                   </button>
-                  <button type="button" onClick={handleSavePublish} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[12.5px] font-semibold text-white flex items-center gap-1.5 shadow-[0_0_20px_rgba(147,51,234,0.4)] hover:brightness-110 cursor-pointer">
+                  <button type="button" onClick={handleSavePublish} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[12.5px] font-semibold text-white flex items-center gap-1.5 shadow-sm hover:brightness-110 cursor-pointer">
                     <Save className="w-3.5 h-3.5" />Save &amp; Publish Live
                   </button>
                 </div>
@@ -1178,7 +1175,7 @@ export default function AdminPortal({
 
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
                 <div className="xl:col-span-7 space-y-4">
-                  <div className="aria-glass rounded-2xl p-5">
+                  <div className="aria-glass rounded-xl p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Mic className="w-4 h-4 text-[#C084FC]" />1. AI Voice Selection</h2>
                       <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
@@ -1198,7 +1195,7 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5 space-y-4">
+                  <div className="aria-glass rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Volume2 className="w-4 h-4 text-[#5EEAD4]" />2. Speaking Speed &amp; Pitch</h2>
@@ -1221,7 +1218,7 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5">
+                  <div className="aria-glass rounded-xl p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                       <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Sparkles className="w-4 h-4 text-[#C084FC]" />3. Conversation Tone</h2>
                       <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">Live (next reply)</span>
@@ -1236,7 +1233,7 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5 space-y-3">
+                  <div className="aria-glass rounded-xl p-5 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Globe className="w-4 h-4 text-indigo-300" />4. Language &amp; Region</h2>
@@ -1256,7 +1253,7 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5 space-y-4">
+                  <div className="aria-glass rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><MessageSquare className="w-4 h-4 text-[#C084FC]" />5. Reply Length &amp; Custom Instructions</h2>
                       <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
@@ -1282,43 +1279,60 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5 space-y-3">
-                    <h2 className="text-[15px] font-semibold text-white">6. Behavior &amp; Guardrails</h2>
-                    {[
-                      ['requireVerification', 'Require Order ID + Last 4 phone digits before lookup'],
-                      ['confirmCancel', 'Confirm explicitly before cancel_order'],
-                      ['readOrderIdsSlowly', 'Read Order IDs slowly'],
-                      ['autoEscalateFrustrated', 'Auto-escalate frustrated callers']
-                    ].map(([key, label]) => (
-                      <label key={key} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] cursor-pointer text-[12.5px] text-[#D1D5DB]">
-                        <span>{label}</span>
-                        <input type="checkbox" checked={!!draftConfig[key]} onChange={(e) => setDraftConfig((d) => ({ ...d, [key]: e.target.checked }))} className="accent-purple-500 w-4 h-4 shrink-0" />
-                      </label>
-                    ))}
-                    <div className="pt-2">
-                      <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Escalation Confidence Threshold</span><span className="tabular-nums text-amber-300 font-semibold">{draftConfig.escalationThreshold}%</span></div>
-                      <input type="range" min="50" max="95" step="1" value={draftConfig.escalationThreshold} onChange={(e) => setDraftConfig((d) => ({ ...d, escalationThreshold: parseInt(e.target.value, 10) }))} className="aria-slider w-full" />
-                    </div>
-                  </div>
-
-                  <div className="aria-glass rounded-2xl p-5 space-y-3">
-                    <h2 className="text-[15px] font-semibold text-white">7. Editable AI Scripts</h2>
-                    {[
-                      ['greetingScript', 'Opening Greeting (synced live to Voice Assistant)'],
-                      ['verificationScript', 'Verification Prompt'],
-                      ['cancelScript', 'Cancellation Confirmation Script'],
-                      ['closingScript', 'Closing / Human Handoff Script']
-                    ].map(([key, label]) => (
-                      <div key={key}>
-                        <label className="block text-[11.5px] text-[#D1D5DB] mb-1">{label}</label>
-                        <textarea rows={2} value={draftConfig[key]} onChange={(e) => setDraftConfig((d) => ({ ...d, [key]: e.target.value }))} className="w-full p-3 rounded-xl bg-[#101217]/80 border border-white/[0.1] focus:border-purple-400/60 text-[12.5px] text-white outline-none resize-none" />
+                  <div className="aria-glass rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-white/[0.03] transition-colors cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-[14px] font-semibold text-white">Advanced Controls</div>
+                        <div className="text-[11px] text-[#9CA3AF]">Behavior, guardrails &amp; editable AI scripts</div>
                       </div>
-                    ))}
+                      {advancedOpen ? <ChevronUp className="w-4 h-4 text-[#9CA3AF]" /> : <ChevronDown className="w-4 h-4 text-[#9CA3AF]" />}
+                    </button>
+                    {advancedOpen && (
+                      <div className="px-5 pb-5 pt-2 border-t border-white/[0.08] space-y-5">
+                        <div className="space-y-3">
+                          <h2 className="text-[14px] font-semibold text-white">6. Behavior &amp; Guardrails</h2>
+                          {[
+                            ['requireVerification', 'Require Order ID + Last 4 phone digits before lookup'],
+                            ['confirmCancel', 'Confirm explicitly before cancel_order'],
+                            ['readOrderIdsSlowly', 'Read Order IDs slowly'],
+                            ['autoEscalateFrustrated', 'Auto-escalate frustrated callers']
+                          ].map(([key, label]) => (
+                            <label key={key} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] cursor-pointer text-[12.5px] text-[#D1D5DB]">
+                              <span>{label}</span>
+                              <input type="checkbox" checked={!!draftConfig[key]} onChange={(e) => setDraftConfig((d) => ({ ...d, [key]: e.target.checked }))} className="accent-purple-500 w-4 h-4 shrink-0" />
+                            </label>
+                          ))}
+                          <div className="pt-2">
+                            <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Escalation Confidence Threshold</span><span className="tabular-nums text-amber-300 font-semibold">{draftConfig.escalationThreshold}%</span></div>
+                            <input type="range" min="50" max="95" step="1" value={draftConfig.escalationThreshold} onChange={(e) => setDraftConfig((d) => ({ ...d, escalationThreshold: parseInt(e.target.value, 10) }))} className="aria-slider w-full" />
+                          </div>
+                        </div>
+
+                        <div className="space-y-3 pt-2 border-t border-white/[0.07]">
+                          <h2 className="text-[14px] font-semibold text-white">7. Editable AI Scripts</h2>
+                          {[
+                            ['greetingScript', 'Opening Greeting (synced live to Voice Assistant)'],
+                            ['verificationScript', 'Verification Prompt'],
+                            ['cancelScript', 'Cancellation Confirmation Script'],
+                            ['closingScript', 'Closing / Human Handoff Script']
+                          ].map(([key, label]) => (
+                            <div key={key}>
+                              <label className="block text-[11.5px] text-[#D1D5DB] mb-1">{label}</label>
+                              <textarea rows={2} value={draftConfig[key]} onChange={(e) => setDraftConfig((d) => ({ ...d, [key]: e.target.value }))} className="w-full p-3 rounded-xl bg-[#101217]/80 border border-white/[0.1] focus:border-purple-400/60 text-[12.5px] text-white outline-none resize-none" />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <div className="xl:col-span-5 space-y-4 xl:sticky xl:top-3">
-                  <div className="aria-glass rounded-2xl p-5 space-y-4">
+                  <div className="aria-glass rounded-xl p-5 space-y-4">
                     <div className="flex items-center justify-between">
                       <h2 className="text-[15px] font-semibold text-white">Live Voice &amp; Reply Simulator</h2>
                       <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${isSpeaking ? 'bg-teal-500/20 text-teal-300 border border-teal-400/40' : 'bg-white/[0.06] text-[#9CA3AF] border border-white/10'}`}>{isSpeaking ? 'Speaking...' : 'Ready'}</span>
@@ -1348,7 +1362,7 @@ export default function AdminPortal({
                     </div>
                   </div>
 
-                  <div className="aria-glass rounded-2xl p-5">
+                  <div className="aria-glass rounded-xl p-5">
                     <h3 className="text-[14px] font-semibold text-white mb-3">Configuration Audit Log</h3>
                     <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
                       {auditLog.length === 0 ? (
@@ -1373,7 +1387,7 @@ export default function AdminPortal({
           {/* PAGE: CALL LOGS */}
           {activePage === 'calls' && (
             <div className="space-y-3">
-              <div className="aria-glass rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="aria-glass rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
                   <div className="relative flex-1 max-w-xs">
                     <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1389,7 +1403,7 @@ export default function AdminPortal({
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-3 aria-glass rounded-2xl p-3 space-y-2 max-h-[640px] overflow-y-auto">
+                <div className="lg:col-span-3 aria-glass rounded-xl p-3 space-y-2 max-h-[640px] overflow-y-auto">
                   {filteredCalls.length === 0 ? <div className="text-[12px] text-[#6B7280] text-center py-6">No matching calls</div> : filteredCalls.map((c) => {
                     const key = getCid(c);
                     return (
@@ -1402,7 +1416,7 @@ export default function AdminPortal({
                 </div>
 
                 {selectedCall && (
-                  <div className="lg:col-span-5 aria-glass rounded-2xl p-5 space-y-4">
+                  <div className="lg:col-span-5 aria-glass rounded-xl p-5 space-y-4">
                     <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                       <div>
                         <h3 className="text-[16px] font-semibold text-white">{selectedCall.name}</h3>
@@ -1495,11 +1509,11 @@ export default function AdminPortal({
 
                 {selectedCall && (
                   <div className="lg:col-span-4 space-y-3">
-                    <div className="aria-glass rounded-2xl p-4">
+                    <div className="aria-glass rounded-xl p-4">
                       <h3 className="text-[14px] font-semibold text-white mb-2 flex items-center gap-1.5"><Sparkles className="w-4 h-4 text-[#C084FC]" />AI Summary</h3>
                       <p className="text-[12.5px] text-[#D1D5DB] leading-relaxed">{selectedCall.summary || 'No summary generated.'}</p>
                     </div>
-                    <div className="aria-glass rounded-2xl p-4">
+                    <div className="aria-glass rounded-xl p-4">
                       <button type="button" onClick={() => setShowToolTrace((v) => !v)} className="w-full flex items-center justify-between text-[14px] font-semibold text-white cursor-pointer">
                         <span className="flex items-center gap-1.5"><Terminal className="w-4 h-4 text-[#5EEAD4]" />Call Metadata &amp; Notes</span>
                         {showToolTrace ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -1519,7 +1533,7 @@ export default function AdminPortal({
                         </pre>
                       )}
                     </div>
-                    <div className="aria-glass rounded-2xl p-4">
+                    <div className="aria-glass rounded-xl p-4">
                       <h3 className="text-[14px] font-semibold text-white mb-2.5">Action Items</h3>
                       <div className="space-y-2">
                         {(selectedCall.actionItems || []).map((it) => (
@@ -1539,7 +1553,7 @@ export default function AdminPortal({
           {/* PAGE: ORDERS & CATALOG */}
           {activePage === 'orders' && (
             <div className="space-y-4">
-              <div className="aria-glass rounded-2xl p-4 space-y-4">
+              <div className="aria-glass rounded-xl p-4 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-xs">
                     <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1609,7 +1623,7 @@ export default function AdminPortal({
                 <h2 className="text-[16px] font-semibold text-white mb-3">Aura Skincare Product Catalog</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {CATALOG_PRODUCTS.map((p) => (
-                    <div key={p.id} className="aria-glass rounded-2xl p-4 flex flex-col justify-between">
+                    <div key={p.id} className="aria-glass rounded-xl p-4 flex flex-col justify-between">
                       <div className="rounded-xl bg-black/25 border border-white/[0.06] py-3 mb-3"><ProductSvgArt shape={p.shape} accent={p.accent} /></div>
                       <div>
                         <div className="text-[10.5px] text-[#5EEAD4] font-medium">{p.category} · {p.sizes?.[0]?.label || p.tag}</div>
@@ -1630,7 +1644,7 @@ export default function AdminPortal({
           {activePage === 'settings' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
               <div className="lg:col-span-7 space-y-4">
-                <div className="aria-glass rounded-2xl p-5">
+                <div className="aria-glass rounded-xl p-5">
                   <h2 className="text-[15px] font-semibold text-white mb-3">Glass Opacity Preset</h2>
                   <div className="grid grid-cols-3 gap-2.5">
                     {['clear', 'balanced', 'frosted'].map((preset) => (
@@ -1638,7 +1652,7 @@ export default function AdminPortal({
                     ))}
                   </div>
                 </div>
-                <div className="aria-glass rounded-2xl p-5 space-y-2.5">
+                <div className="aria-glass rounded-xl p-5 space-y-2.5">
                   <h2 className="text-[15px] font-semibold text-white mb-2">Voice Engine &amp; Privacy Toggles</h2>
                   {[
                     ['maskPhones', 'Mask Customer Phone Numbers', true, null],
@@ -1657,7 +1671,7 @@ export default function AdminPortal({
                     </label>
                   ))}
                 </div>
-                <div className="aria-glass rounded-2xl p-5 space-y-3">
+                <div className="aria-glass rounded-xl p-5 space-y-3">
                   <h2 className="text-[15px] font-semibold text-white">API Endpoint &amp; Export</h2>
                   <div className="flex items-center gap-2">
                     <code className="flex-1 p-2.5 rounded-xl bg-black/35 border border-white/10 text-[11.5px] text-teal-200 truncate font-mono">{API_BASE || 'Not configured'}</code>
@@ -1672,7 +1686,7 @@ export default function AdminPortal({
               </div>
 
               <div className="lg:col-span-5 space-y-4">
-                <div className="aria-glass rounded-2xl p-5 space-y-3">
+                <div className="aria-glass rounded-xl p-5 space-y-3">
                   <h2 className="text-[15px] font-semibold text-white">Admin Account Info</h2>
                   <div className="space-y-2 text-[12.5px]">
                     <div className="flex justify-between"><span className="text-[#9CA3AF]">Email</span><span className="text-white">{session.email}</span></div>
@@ -1683,7 +1697,7 @@ export default function AdminPortal({
                     <LogOut className="w-4 h-4" />Sign Out
                   </button>
                 </div>
-                <div className="aria-glass rounded-2xl p-5 space-y-3 border border-rose-400/25">
+                <div className="aria-glass rounded-xl p-5 space-y-3 border border-rose-400/25">
                   <h2 className="text-[15px] font-semibold text-white">Reset Demo Data</h2>
                   <p className="text-[12px] text-[#9CA3AF]">Restore all orders, calls, audit logs, and AI voice settings back to their default state.</p>
                   {!confirmResetOpen ? (
