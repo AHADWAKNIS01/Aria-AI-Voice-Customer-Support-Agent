@@ -45,7 +45,7 @@ const useCooldown = (initial = 0) => {
   return [seconds, () => setSeconds(60)];
 };
 
-const SKIN_GOALS = ['Hydration', 'Radiance', 'Barrier Repair', 'Sensitive'];
+const REMEMBER_EMAIL_KEY = 'aria_remember_email';
 
 const FloatingInput = ({ id, label, type = 'text', value, onChange, icon: Icon, rightSlot, valid }) => {
   const [focused, setFocused] = useState(false);
@@ -111,7 +111,6 @@ const ProductShowcasePanel = ({ eyebrow, title, subtitle, alignRight = false }) 
   </div>
 );
 
-const REMEMBER_EMAIL_KEY = 'aria_remember_email';
 
 export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, onSkipAuthDev, isAdminRoute }) {
   const isAdminMode = isAdminRoute ?? (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin'));
@@ -248,9 +247,9 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
 
       <div className="relative z-10 w-full max-w-5xl bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-[26px] overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-[0_32px_80px_rgba(0,0,0,0.65)] lg:min-h-[560px]">
         <ProductShowcasePanel
-          eyebrow="ARIA Voice Concierge"
-          title="Aura Skincare Ritual"
-          subtitle="Track orders, manage skincare routines, and enjoy 24/7 voice support in English, Hindi or Hinglish."
+          eyebrow="Admin / Manager Portal"
+          title="ARIA Support Console"
+          subtitle="Authorized staff only. Configure live voice settings, inspect call records, and manage orders. Customer calls require no login."
         />
 
         <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
@@ -337,8 +336,8 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
           ) : (
             <div className="space-y-5">
               <div>
-                <h2 className="text-[28px] font-semibold text-white tracking-tight">{isAdminMode ? 'Admin Portal Sign In' : 'Welcome back'}</h2>
-                <p className="text-[13px] text-[#9CA3AF] mt-1">{isAdminMode ? 'Authorized administrators only — manage ARIA Voice AI & orders.' : 'Sign in to your Aura Skincare & ARIA dashboard.'}</p>
+                <h2 className="text-[28px] font-semibold text-white tracking-tight">Admin Portal Sign In</h2>
+                <p className="text-[13px] text-[#9CA3AF] mt-1">Authorized support managers only — configure ARIA voice controls, transcripts &amp; orders.</p>
               </div>
 
               {error && <div className="rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px]">{error}</div>}
@@ -385,8 +384,8 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
 
               {!isAdminMode && (
                 <p className="text-center text-[12.5px] text-[#9CA3AF]">
-                  New to Aura Skincare?{' '}
-                  <button type="button" onClick={() => { setError(''); onGoSignup?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Create account</button>
+                  Need manager access?{' '}
+                  <button type="button" onClick={() => { setError(''); onGoSignup?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Request admin account</button>
                 </p>
               )}
               {import.meta.env.DEV && onSkipAuthDev && (
@@ -415,7 +414,6 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPwd, setShowPwd] = useState(false);
-  const [goal, setGoal] = useState('Radiance');
   const [terms, setTerms] = useState(true);
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
@@ -446,12 +444,12 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
         const { data, error: authErr } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { data: { full_name: name.trim(), skin_goal: goal } }
+          options: { data: { full_name: name.trim() } }
         });
         if (authErr) throw authErr;
         if (data.session) {
           setDone(true);
-          onSuccess({ id: data.user.id, name: name.trim(), email: email.trim(), goal });
+          onSuccess({ id: data.user.id, name: name.trim(), email: email.trim() });
           return;
         }
         setNeedsConfirm(true);
@@ -463,7 +461,7 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
         return;
       } else {
         setDone(true);
-        setTimeout(() => onSuccess({ name: name.trim(), email: email.trim(), goal }), 350);
+        setTimeout(() => onSuccess({ name: name.trim(), email: email.trim() }), 350);
       }
     } catch (err) {
       setError(formatAuthError(err, 'Sign up failed.'));
@@ -501,8 +499,8 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
 
           <div className="space-y-4">
             <div>
-              <h2 className="text-[28px] font-semibold text-white tracking-tight">Create your account</h2>
-              <p className="text-[13px] text-[#9CA3AF] mt-1">Personalize your ritual &amp; unlock 24/7 ARIA voice concierge.</p>
+              <h2 className="text-[28px] font-semibold text-white tracking-tight">Create admin account</h2>
+              <p className="text-[13px] text-[#9CA3AF] mt-1">Register an authorized manager account for the ARIA Support Console.</p>
             </div>
 
             {error && <div className="rounded-xl px-3.5 py-2.5 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px]">{error}</div>}
@@ -548,15 +546,6 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
 
               <FloatingInput id="su-confirm" label="Confirm password" type={showPwd ? 'text' : 'password'} value={confirm} onChange={(e) => setConfirm(e.target.value)} icon={Lock} valid={confirm.length > 0 && confirm === password} />
 
-              <div>
-                <div className="text-[11.5px] font-medium text-[#D1D5DB] mb-2">Primary Skin Goal</div>
-                <div className="flex flex-wrap gap-2">
-                  {SKIN_GOALS.map((g) => (
-                    <button key={g} type="button" onClick={() => setGoal(g)} className={`px-3 py-1.5 rounded-full text-[12px] font-medium border cursor-pointer ${goal === g ? 'bg-purple-500/30 border-purple-400 text-white' : 'bg-[#101217] border-white/[0.08] text-[#9CA3AF] hover:text-white'}`}>{g}</button>
-                  ))}
-                </div>
-              </div>
-
               <label className="flex items-center gap-2 text-[12px] text-[#D1D5DB] cursor-pointer pt-1">
                 <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} className="accent-purple-500" />
                 I agree to Aura Skincare’s Terms &amp; Privacy Policy
@@ -583,9 +572,9 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
 
         <ProductShowcasePanel
           alignRight
-          eyebrow={`Personalized for ${goal}`}
-          title="Welcome Credit Included"
-          subtitle="Enjoy ₹300 off your first ritual and instant voice order verification through ARIA."
+          eyebrow="Admin Access"
+          title="Manager Console"
+          subtitle="Admin approval is required for dashboard controls. Customers can start voice calls directly without signing in."
         />
       </div>
     </div>
