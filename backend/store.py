@@ -319,6 +319,8 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
 # ---------------- Settings ----------------
 
 def get_settings() -> dict[str, Any]:
+    with _LOCK:
+        local_cfg = {**DEFAULT_SETTINGS, **_read_local().get("settings", {})}
     sb = _get_supabase()
     if sb:
         try:
@@ -326,18 +328,17 @@ def get_settings() -> dict[str, Any]:
             if res.data:
                 row = res.data[0]
                 return {
-                    **DEFAULT_SETTINGS,
-                    "speed": float(row.get("speed", DEFAULT_SETTINGS["speed"])),
-                    "tone": row.get("tone", DEFAULT_SETTINGS["tone"]),
-                    "voice": row.get("voice_id", row.get("voice", DEFAULT_SETTINGS["voice"])),
-                    "language": row.get("language", DEFAULT_SETTINGS["language"]),
-                    "reply_length": row.get("reply_length", DEFAULT_SETTINGS["reply_length"]),
-                    "custom_instructions": row.get("custom_instructions", ""),
+                    **local_cfg,
+                    "speed": float(row.get("speed", local_cfg["speed"])),
+                    "tone": row.get("tone", local_cfg["tone"]),
+                    "voice": row.get("voice_id", row.get("voice", local_cfg["voice"])),
+                    "language": row.get("language", local_cfg["language"]),
+                    "reply_length": row.get("reply_length", local_cfg["reply_length"]),
+                    "custom_instructions": row.get("custom_instructions", local_cfg.get("custom_instructions", "")),
                 }
         except Exception as exc:
             logger.warning("Supabase get_settings failed; falling back to local JSON: %s", exc)
-    with _LOCK:
-        return {**DEFAULT_SETTINGS, **_read_local().get("settings", {})}
+    return local_cfg
 
 
 def save_settings(settings: dict[str, Any]) -> dict[str, Any]:

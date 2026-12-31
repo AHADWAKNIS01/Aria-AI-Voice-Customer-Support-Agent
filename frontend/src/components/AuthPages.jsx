@@ -217,7 +217,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
           goal: meta.skin_goal || 'Radiance',
           app_metadata: data.user.app_metadata || {}
         };
-        setTimeout(() => onSuccess(user, remember), 300);
+        onSuccess(user, remember);
       } else {
         setError('Supabase auth not configured.');
       }
@@ -229,15 +229,6 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleDemo = () => {
-    if (!import.meta.env.DEV) return;
-    setLoading(true);
-    setTimeout(() => {
-      setLoading(false);
-      onSuccess({ name: 'Ahad', email: 'ahad@auraskincare.in', goal: 'Hydration' }, remember);
-    }, 400);
   };
 
   return (
@@ -372,32 +363,10 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                 </button>
               </form>
 
-              {import.meta.env.DEV && (
-                <>
-                  <div className="flex items-center gap-3 text-[11px] text-[#6B7280] uppercase"><div className="flex-1 h-px bg-white/[0.08]" /><span>or</span><div className="flex-1 h-px bg-white/[0.08]" /></div>
-
-                  <button type="button" onClick={handleDemo} className="w-full h-11 rounded-xl bg-[#101217] hover:bg-[#232632] border border-white/[0.1] text-[13px] font-medium text-[#5EEAD4] flex items-center justify-center gap-2 cursor-pointer">
-                    <Sparkles className="w-4 h-4" />Continue with Demo Account
-                  </button>
-                </>
-              )}
-
               {!isAdminMode && (
                 <p className="text-center text-[12.5px] text-[#9CA3AF]">
-                  Need manager access?{' '}
-                  <button type="button" onClick={() => { setError(''); onGoSignup?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Request admin account</button>
-                </p>
-              )}
-              {import.meta.env.DEV && onSkipAuthDev && (
-                <p className="text-center text-[11.5px] text-amber-300/90">
-                  <button type="button" onClick={onSkipAuthDev} className="hover:text-amber-200 underline underline-offset-2 cursor-pointer">
-                    Continue to Admin Demo (skip auth)
-                  </button>
-                </p>
-              )}
-              {!isAdminMode && onGoAdmin && (
-                <p className="text-center text-[11.5px] text-[#6B7280]">
-                  <button type="button" onClick={() => { setError(''); onGoAdmin(); }} className="hover:text-[#5EEAD4] underline underline-offset-2 cursor-pointer">Admin &amp; AI Voice Manager →</button>
+                  Need an account?{' '}
+                  <button type="button" onClick={() => { setError(''); onGoSignup?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Sign Up</button>
                 </p>
               )}
             </div>
@@ -560,13 +529,6 @@ export function SignupPage({ onBack, onGoLogin, onSuccess, onNotify, onSkipAuthD
               Already have an account?{' '}
               <button type="button" onClick={() => { setError(''); onGoLogin?.(); }} className="text-[#C084FC] font-semibold hover:underline cursor-pointer">Sign In</button>
             </p>
-            {import.meta.env.DEV && onSkipAuthDev && (
-              <p className="text-center text-[11.5px] text-amber-300/90">
-                <button type="button" onClick={onSkipAuthDev} className="hover:text-amber-200 underline underline-offset-2 cursor-pointer">
-                  Continue to Admin Demo (skip auth)
-                </button>
-              </p>
-            )}
           </div>
         </div>
 

@@ -81,6 +81,123 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-MYBTYWLY-415A",
+      "customer_name": "ahad",
+      "guest_session_id": null,
+      "customer_intent": "HUMAN_HANDOFF",
+      "order_id": "N/A",
+      "customer_verified": false,
+      "resolution_status": "HANDED_OFF",
+      "tools_used": [
+        "transfer_to_human"
+      ],
+      "handed_off_to_human": true,
+      "language": "en-IN",
+      "customer_sentiment": "NEGATIVE",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Customer asked to be connected to a human support agent.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYBTYWLY-415A.webm",
+      "duration_sec": 128,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:33",
+          "speaker": "AI",
+          "text": "Are you still there? क्या आप अभी भी line पर हैं?",
+          "latency": null
+        },
+        {
+          "time": "00:48",
+          "speaker": "AI",
+          "text": "Are you still there? क्या आप अभी भी line पर हैं?",
+          "latency": null
+        },
+        {
+          "time": "01:00",
+          "speaker": "Customer",
+          "text": "Aura Skincare.",
+          "latency": null
+        },
+        {
+          "time": "01:00",
+          "speaker": "AI",
+          "text": "Certainly, how may I assist you today? Please share your order ID and the last four digits of your registered phone number.",
+          "latency": {
+            "stt_ms": 592,
+            "llm_ms": 821,
+            "tts_ms": 1394,
+            "total_ms": 3109
+          }
+        },
+        {
+          "time": "01:24",
+          "speaker": "AI",
+          "text": "Are you still there? क्या आप अभी भी line पर हैं?",
+          "latency": null
+        },
+        {
+          "time": "01:43",
+          "speaker": "Customer",
+          "text": "No.",
+          "latency": null
+        },
+        {
+          "time": "01:43",
+          "speaker": "AI",
+          "text": "Thank you for contacting Aura Skincare. If you need any further assistance, please feel free to call again. Wishing you a radiant day ahead.",
+          "latency": {
+            "stt_ms": 1487,
+            "llm_ms": 941,
+            "tts_ms": 1732,
+            "total_ms": 4959
+          }
+        },
+        {
+          "time": "02:01",
+          "speaker": "Customer",
+          "text": "Please connect me to a human support agent right now.",
+          "latency": null
+        },
+        {
+          "time": "02:01",
+          "speaker": "Tool",
+          "text": "transfer_to_human({\"order_id\":\"\",\"reason\":\"Customer requested human support\",\"summary\":\"Customer asked to be connected to a human support agent.\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "02:01",
+          "speaker": "AI",
+          "text": "Thank you for your patience. I’m transferring you to a human support agent now. Wishing you a radiant day ahead.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 2353,
+            "tts_ms": 2134,
+            "total_ms": 4828
+          }
+        }
+      ],
+      "action_items": [
+        {
+          "id": "CALL-MYBTYWLY-415A-1",
+          "text": "Follow up: Customer requested human support",
+          "done": false
+        }
+      ],
+      "user_id": "15f45b75-ffa3-46ea-939a-ad911e117687",
+      "user_email": "ahadwaknis1@gmail.com",
+      "name": "ahad",
+      "created_at": "2026-12-31T17:23:23.114706+00:00"
+    },
+    {
       "call_id": "CALL-MYBQZ2GC-737F",
       "customer_intent": "GENERAL_INQUIRY",
       "order_id": null,
@@ -646,11 +763,21 @@
     }
   ],
   "settings": {
-    "speed": 1.3,
-    "tone": "Friendly & Casual",
-    "voice": "maya-crisp",
+    "speed": 1.0,
+    "tone": "Luxury Concierge",
+    "voice": "aarav-support",
     "language": "en-IN",
     "reply_length": "Balanced",
-    "custom_instructions": ""
+    "custom_instructions": "",
+    "max_words": 35,
+    "require_verification": true,
+    "confirm_cancel": true,
+    "read_order_ids_slowly": true,
+    "auto_escalate_frustrated": true,
+    "escalation_threshold": 72,
+    "greeting_script": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+    "verification_script": "Please share your order ID and last four digits of your registered phone number.",
+    "cancel_script": "I've verified order {order_id} is still Processing. Please say yes to confirm cancelling {order_id}.",
+    "closing_script": "Thank you for choosing Aura Skincare! Wishing you a radiant day ahead."
   }
 }

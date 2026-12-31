@@ -53,6 +53,13 @@ import {
   computeCallMetrics
 } from '../data/shared.js';
 import { CATALOG_PRODUCTS, INITIAL_ORDERS } from '../data/catalog.js';
+import { getAuthHeaders } from '../lib/supabase.js';
+
+const resolveAudioUrl = (raw) => {
+  if (!raw) return null;
+  if (/^https?:\/\//i.test(raw) || raw.startsWith('blob:') || raw.startsWith('data:')) return raw;
+  return `${API_BASE}${raw.startsWith('/') ? '' : '/'}${raw}`;
+};
 
 const getCid = (c) => c?.call_id ?? c?.id;
 
@@ -301,6 +308,7 @@ const WaveformCanvas = ({ isSpeaking = false, speed = 1.0 }) => {
 const OFFLINE_SIM_MSG = 'Backend offline — start server to test live replies';
 
 export default function AdminPortal({
+  user = null,
   orders = [],
   setOrders,
   calls = [],
@@ -318,8 +326,18 @@ export default function AdminPortal({
 }) {
   // Auth (hardcoded fallback removed — gated by App.jsx / Supabase Auth)
   const [session, setSession] = useState(() =>
-    skipInternalAuth ? { email: 'admin', name: 'Admin', role: 'Admin', loggedInAt: new Date().toLocaleString('en-IN') } : null
+    skipInternalAuth ? { email: user?.email || 'admin@gmail.com', name: user?.name || 'Admin', role: 'Admin', loggedInAt: new Date().toLocaleString('en-IN') } : null
   );
+  useEffect(() => {
+    if (user?.email) {
+      setSession((prev) => ({
+        email: user.email,
+        name: user.name || 'Admin',
+        role: 'Admin',
+        loggedInAt: prev?.loggedInAt || new Date().toLocaleString('en-IN')
+      }));
+    }
+  }, [user?.email, user?.name]);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -443,7 +461,7 @@ export default function AdminPortal({
     [calls, selectedCallId]
   );
   const selectedCallKey = getCid(selectedCall);
-  const storedCallAudioUrl = selectedCall?.audio_url || selectedCall?.recording_url || null;
+  const storedCallAudioUrl = resolveAudioUrl(selectedCall?.audio_url || selectedCall?.recording_url || null);
   const hasRealCallRecording = Boolean(storedCallAudioUrl);
   const activeCallAudioSrc = storedCallAudioUrl || callGeneratedUrl || null;
   const callSummaryText = useMemo(
@@ -633,26 +651,31 @@ export default function AdminPortal({
     onConfigChange?.(published);
     try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(published)); } catch {}
     let savedRemote = false;
+    let saveErr = '';
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(mapCfgToBackend(published))
       });
       savedRemote = res.ok;
-    } catch {}
+      if (!res.ok) saveErr = `HTTP ${res.status}`;
+    } catch (err) {
+      saveErr = err?.message || 'Backend offline';
+    }
     const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
     const entry = {
       id: `aud-${Date.now()}`,
       version: nextVersion,
       time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-      author: session?.name || 'Aria Manager',
-      summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength}${savedRemote ? ' · synced to /api/settings' : ' · saved locally'}.`
+      author: session?.name || 'Admin',
+      summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength}${savedRemote ? ' · synced to /api/settings' : ` · saved locally (${saveErr || 'offline'})`}.`
     };
     const nextAudit = [entry, ...auditLog].slice(0, 15);
     setAuditLog(nextAudit);
     try { localStorage.setItem(STORAGE_AUDIT, JSON.stringify(nextAudit)); } catch {}
-    onNotify?.(savedRemote ? `AI Config ${nextVersion} published to backend!` : `AI Config ${nextVersion} saved locally (backend offline).`);
+    onNotify?.(savedRemote ? `AI Config ${nextVersion} published live!` : `AI Config ${nextVersion} saved locally (${saveErr || 'backend offline'}).`);
   };
 
   const handleRunSimulator = async (promptText) => {
@@ -754,9 +777,10 @@ export default function AdminPortal({
     setOrderError('');
     setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? nextOrder : o)));
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(nextOrder)
       });
       if (!res.ok) throw new Error(`Backend returned ${res.status}`);
@@ -818,27 +842,8 @@ export default function AdminPortal({
     </div>
   );
 
-  // ============================================================
-  // ADMIN AUTH FALLBACK (no hardcoded credentials)
-  // ============================================================
-  if (!session) {
-    return (
-      <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased flex items-center justify-center p-4">
-        {styleBlock}
-        {ambientBackdrop}
-        <div className="relative z-10 max-w-md w-full aria-glass rounded-xl p-6 text-center space-y-4">
-          <div className="flex justify-center"><AriaLogo size={30} showBadge /></div>
-          <h1 className="text-[20px] font-semibold text-white">Admin access required</h1>
-          <p className="text-[12.5px] text-[#9CA3AF]">Please sign in with an authorized admin account to open the console.</p>
-          {onBackToSite && (
-            <button type="button" onClick={onBackToSite} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[13px] font-semibold cursor-pointer">
-              Back to Website
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
+  // Redirect handled by App.jsx
+  if (!session) return null;
 
   // ============================================================
   // AUTHENTICATED ADMIN WORKSPACE
@@ -928,10 +933,10 @@ export default function AdminPortal({
             )}
             <div className="aria-glass rounded-xl p-3 space-y-2.5">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[12px] font-bold text-white shrink-0">AM</div>
+                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[12px] font-bold text-white shrink-0">{initialsOf(session.name || 'Admin')}</div>
                 <div className="min-w-0">
                   <div className="text-[13px] font-semibold text-white truncate">{session.name}</div>
-                  <div className="text-[11px] text-[#9CA3AF] truncate">{session.email}</div>
+                  <div className="text-[11px] text-[#9CA3AF] truncate">{user?.email || session.email || 'admin@gmail.com'}</div>
                 </div>
               </div>
               <button type="button" onClick={handleLogout} className="w-full py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer">
@@ -1430,9 +1435,15 @@ export default function AdminPortal({
                       <audio
                         ref={callAudioRef}
                         src={activeCallAudioSrc}
-                        onLoadedMetadata={(e) => setCallAudioDuration(e.currentTarget.duration || 0)}
+                        preload="metadata"
+                        onLoadedMetadata={(e) => setCallAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+                        onDurationChange={(e) => setCallAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
                         onTimeUpdate={(e) => setCallPlaySec(e.currentTarget.currentTime || 0)}
                         onEnded={() => setIsPlayingCall(false)}
+                        onError={() => {
+                          setIsPlayingCall(false);
+                          setCallAudioError('Failed to load call recording.');
+                        }}
                       />
                     )}
                     <div className="rounded-xl p-3.5 bg-white/[0.04] border border-white/10 space-y-2.5">
