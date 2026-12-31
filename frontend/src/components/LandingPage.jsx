@@ -308,17 +308,13 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
               {cartCount > 0 && <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-purple-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums">{cartCount}</span>}
             </button>
 
-            {user ? (
-              <button type="button" onClick={onGoApp} className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12.5px] font-medium bg-teal-500/20 border border-teal-400/40 text-teal-200 hover:bg-teal-500/30 cursor-pointer">
-                <span>Open Dashboard</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <>
-                <button type="button" onClick={onGoLogin} className="hidden sm:inline-flex px-3.5 py-2 rounded-full text-[12.5px] font-medium text-[#D1D5DB] hover:text-white hover:bg-white/[0.06] cursor-pointer">Log In</button>
-                <button type="button" onClick={onGoSignup} className="hidden sm:inline-flex px-4 py-2 rounded-full text-[12.5px] font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 shadow-[0_0_20px_rgba(168,85,247,0.38)] cursor-pointer">Sign Up</button>
-              </>
-            )}
+            <button type="button" onClick={onGoAdmin} className="hidden sm:inline-flex px-3 py-2 rounded-full text-[12.5px] font-medium text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] cursor-pointer">
+              Admin
+            </button>
+            <button type="button" onClick={onGoApp} className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-[12.5px] font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 shadow-[0_0_20px_rgba(168,85,247,0.38)] cursor-pointer">
+              <AudioLines className="w-3.5 h-3.5" />
+              <span>Talk to Aria</span>
+            </button>
 
             <button type="button" onClick={() => setMobileMenuOpen((v) => !v)} className="md:hidden w-9 h-9 rounded-xl bg-[#1A1C24] border border-white/[0.08] flex items-center justify-center text-[#D1D5DB] cursor-pointer">
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
@@ -332,14 +328,8 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
               <button key={id} type="button" onClick={() => scrollTo(id)} className="w-full text-left px-3 py-2 rounded-xl text-[13px] text-[#D1D5DB] hover:bg-white/[0.06]">{label}</button>
             ))}
             <div className="pt-2 border-t border-white/[0.08] flex gap-2">
-              {user ? (
-                <button type="button" onClick={onGoApp} className="flex-1 py-2 rounded-xl bg-teal-500/20 border border-teal-400/40 text-teal-200 text-[13px] font-medium">Open Dashboard</button>
-              ) : (
-                <>
-                  <button type="button" onClick={onGoLogin} className="flex-1 py-2 rounded-xl bg-[#101217] border border-white/[0.1] text-[13px]">Log In</button>
-                  <button type="button" onClick={onGoSignup} className="flex-1 py-2 rounded-xl bg-purple-600 text-[13px] font-semibold">Sign Up</button>
-                </>
-              )}
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onGoAdmin?.(); }} className="flex-1 py-2 rounded-xl bg-[#101217] border border-white/[0.1] text-[13px] text-[#9CA3AF] hover:text-white cursor-pointer">Admin</button>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); onGoApp?.(); }} className="flex-1 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-[13px] font-semibold text-white cursor-pointer">Talk to Aria</button>
             </div>
           </div>
         )}
