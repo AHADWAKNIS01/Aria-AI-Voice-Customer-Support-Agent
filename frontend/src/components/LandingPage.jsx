@@ -276,10 +276,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
     <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased relative overflow-x-hidden selection:bg-purple-500/30">
       <style>{`
         @keyframes ariaMarquee { 0% { transform: translateX(0%); } 100% { transform: translateX(-50%); } }
-        @keyframes chipBob { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-6px); } }
         .animate-marquee { animation: ariaMarquee 26s linear infinite; }
-        .animate-bob-1 { animation: chipBob 5s ease-in-out infinite; }
-        .animate-bob-2 { animation: chipBob 6s ease-in-out infinite 0.7s; }
       `}</style>
 
       {/* Ambient Glow */}
@@ -350,7 +347,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
             Bio-fermented skincare rituals paired with instant 24/7 voice care. Track orders, update deliveries, or cancel eligible orders just by speaking with ARIA.
           </p>
           <div className="flex flex-wrap items-center gap-3 pt-1">
-            <button type="button" onClick={() => scrollTo('collection')} className="px-6 py-3 rounded-full text-[14px] font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 shadow-[0_0_24px_rgba(168,85,247,0.4)] flex items-center gap-2 cursor-pointer">
+            <button type="button" onClick={() => scrollTo('collection')} className="px-6 py-3 rounded-full text-[14px] font-semibold text-white bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 shadow-sm flex items-center gap-2 cursor-pointer">
               <span>Shop Collection</span>
               <ArrowRight className="w-4 h-4" />
             </button>
@@ -377,21 +374,16 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
         >
           <div
             style={{ transform: `perspective(1000px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg)`, transition: 'transform 0.25s ease-out' }}
-            className="relative rounded-[24px] overflow-hidden border border-white/[0.1] bg-[#15171E] shadow-[0_28px_70px_rgba(0,0,0,0.65)] aspect-[16/10]"
+            className="relative rounded-[24px] overflow-hidden border border-white/[0.1] bg-[#15171E] shadow-xl aspect-[16/10]"
           >
             <img src={heroProductImg} alt="Aura Skincare serum and moisturizer" className="w-full h-full object-cover object-left" />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#08090C]/35 via-transparent to-purple-500/15" />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#08090C]/35 via-transparent to-purple-500/10" />
 
-            <div className="animate-bob-1 absolute top-4 right-4 bg-[#101217]/85 backdrop-blur-md border border-white/[0.12] rounded-xl px-3.5 py-2">
+            <div className="absolute top-4 right-4 bg-[#101217]/85 backdrop-blur-md border border-white/[0.12] rounded-xl px-3.5 py-2">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5EEAD4]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />ARIA Live • Online
+                <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF]" />ARIA Live • Online
               </div>
               <div className="text-[10px] text-[#9CA3AF]">English · Hindi · Hinglish</div>
-            </div>
-
-            <div className="animate-bob-2 absolute bottom-4 right-4 bg-[#101217]/85 backdrop-blur-md border border-white/[0.12] rounded-xl px-3.5 py-2">
-              <div className="text-[11.5px] font-semibold text-white">Vitamin C Serum</div>
-              <div className="text-[10px] text-[#C084FC] tabular-nums">₹699 · Bestseller</div>
             </div>
           </div>
         </div>
