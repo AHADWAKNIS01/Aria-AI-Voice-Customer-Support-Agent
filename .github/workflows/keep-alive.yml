@@ -1,0 +1,25 @@
+name: Keep Alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *" # Keep Render warm (sleeps after 15 min idle)
+    - cron: "0 6 * * *"    # Keep Supabase active (pauses after 7 days idle)
+  workflow_dispatch:       # Manual test button
+
+jobs:
+  ping-render:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/10 * * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render /api/health
+        run: curl -fsS --max-time 60 "${{ secrets.RENDER_URL }}/api/health"
+
+  ping-supabase:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query Supabase ai_config
+        run: |
+          curl -fsS --max-time 30 \
+            -H "apikey: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}" \
+            "${{ secrets.SUPABASE_URL }}/rest/v1/ai_config?select=id&limit=1"
