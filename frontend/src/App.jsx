@@ -32,17 +32,17 @@ import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow, getAuthHe
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 const SESSION_ONLY_KEY = 'aria_session_only_user';
-const ADMIN_EMAILS = String(import.meta.env.VITE_ADMIN_EMAILS || 'admin@gmail.com')
-  .split(',')
-  .map((e) => e.trim().toLowerCase())
+const STRICT_ADMIN_EMAILS = [
+  import.meta.env.VITE_ADMIN_EMAIL_1,
+  import.meta.env.VITE_ADMIN_EMAIL_2
+]
+  .map((e) => String(e || '').trim().toLowerCase())
   .filter(Boolean);
 
 const isAdminUser = (u) => {
   if (!u) return false;
-  if (String(u?.app_metadata?.role || '').trim().toLowerCase() === 'admin') return true;
-  if (String(u?.role || '').trim().toLowerCase() === 'admin') return true;
   const em = String(u.email || '').trim().toLowerCase();
-  return Boolean(em && ADMIN_EMAILS.includes(em));
+  return Boolean(em && STRICT_ADMIN_EMAILS.includes(em));
 };
 
 const NAV_ITEMS = [

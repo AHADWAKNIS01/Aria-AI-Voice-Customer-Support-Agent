@@ -1103,15 +1103,18 @@ export default function VoiceAssistantView({
     transcriptRef.current = initialLine;
     setTranscript(initialLine);
     try {
-      window.__ariaSendWs?.({
-        type: 'call_start',
-        call_id: callIdRef.current,
-        user_id: user?.id || null,
-        user_email: user?.email || null,
-        customer_name: user?.name || user?.email || 'Customer',
-        language: mapVoiceSettings(aiConfigRef.current).language,
-        voice_settings: mapVoiceSettings(aiConfigRef.current)
-      });
+      const authHeaders = await getAuthHeaders();
+      const rawAuth = authHeaders?.Authorization || '';
+      const accessToken = rawAuth.toLowerCase().startsWith('bearer ') ? rawAuth.slice(7).trim() : '';
+      if (accessToken) {
+        window.__ariaSendWs?.({
+          type: 'call_start',
+          call_id: callIdRef.current,
+          access_token: accessToken,
+          language: mapVoiceSettings(aiConfigRef.current).language,
+          voice_settings: mapVoiceSettings(aiConfigRef.current)
+        });
+      }
     } catch {}
     await startVadLoop();
     if (initialPrompt && !initialPromptSentRef.current) {

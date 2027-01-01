@@ -21,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent / ".env")
 
 import store
 from policies import build_system_prompt, clamp_speed, resolve_speaker, resolve_tts_lang
@@ -109,14 +109,23 @@ async def ws_updates(ws: WebSocket) -> None:
             mtype = msg.get("type")
             cid = str(msg.get("call_id") or "").strip()
             if mtype == "call_start" and cid and _SAFE_CALL_ID_RE.match(cid):
+                raw_token = str(msg.get("access_token") or "").strip()
+                verified = await _verify_token(raw_token) if raw_token else None
+                if not verified:
+                    logger.warning("WS call_start rejected: invalid or missing token for call_id=%s", cid)
+                    try:
+                        await ws.send_text(json.dumps({"type": "error", "detail": "Invalid or missing token"}))
+                    except Exception:
+                        pass
+                    continue
                 owned_call_ids.add(cid)
                 _FINALIZED_CALLS.discard(cid)
                 _ACTIVE_CALLS[cid] = {
                     "call_id": cid,
-                    "user_id": msg.get("user_id") or None,
-                    "user_email": msg.get("user_email") or None,
-                    "customer_name": msg.get("customer_name") or msg.get("user_email") or "Customer",
-                    "order_id": msg.get("order_id") or None,
+                    "user_id": verified["id"],
+                    "user_email": verified["email"],
+                    "customer_name": verified["name"] or verified["email"] or "Customer",
+                    "order_id": None,
                     "started_at": time.time(),
                     "transcript": [],
                     "tools_used": [],
@@ -637,18 +646,15 @@ def _extract_guest_session(request: Request, fallback: Any = None) -> str | None
     return raw if _SAFE_GUEST_RE.match(raw) else None
 
 
-async def _get_verified_user(request: Request) -> dict[str, Any] | None:
-    auth = request.headers.get("Authorization", "").strip()
-    if not auth.lower().startswith("bearer "):
-        return None
-    token = auth[7:].strip()
-    if not token:
+async def _verify_token(token: str) -> dict[str, Any] | None:
+    tok = (token or "").strip()
+    if not tok:
         return None
 
     sb = store._get_supabase()
     if sb:
         try:
-            res = sb.auth.get_user(token)
+            res = sb.auth.get_user(tok)
             u = getattr(res, "user", None)
             if u and getattr(u, "id", None):
                 meta = getattr(u, "user_metadata", None) or {}
@@ -661,7 +667,7 @@ async def _get_verified_user(request: Request) -> dict[str, Any] | None:
                     "app_metadata": getattr(u, "app_metadata", None) or {},
                 }
         except Exception as exc:
-            logger.warning("Supabase auth.get_user failed: %s", exc)
+            logger.warning("Supabase auth.get_user failed: %s", type(exc).__name__)
 
     sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
     sb_service = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
@@ -670,7 +676,7 @@ async def _get_verified_user(request: Request) -> dict[str, Any] | None:
             async with httpx.AsyncClient(timeout=5.0) as client:
                 r = await client.get(
                     f"{sb_url}/auth/v1/user",
-                    headers={"apikey": sb_service, "Authorization": f"Bearer {token}"},
+                    headers={"apikey": sb_service, "Authorization": f"Bearer {tok}"},
                 )
             if r.status_code == 200:
                 u = r.json()
@@ -684,8 +690,15 @@ async def _get_verified_user(request: Request) -> dict[str, Any] | None:
                     "app_metadata": u.get("app_metadata") or {},
                 }
         except Exception as exc:
-            logger.warning("HTTP /auth/v1/user verification failed: %s", exc)
+            logger.warning("HTTP /auth/v1/user verification failed: %s", type(exc).__name__)
     return None
+
+
+async def _get_verified_user(request: Request) -> dict[str, Any] | None:
+    auth = request.headers.get("Authorization", "").strip()
+    if not auth.lower().startswith("bearer "):
+        return None
+    return await _verify_token(auth[7:].strip())
 
 
 @app.get("/api/orders")
@@ -700,52 +713,29 @@ async def api_get_orders(request: Request, scope: str = "") -> list[dict[str, An
     return store.list_orders(guest_session_id=guest_sid, include_all=False)
 
 
+def _allowed_admin_emails() -> set[str]:
+    e1 = os.getenv("ADMIN_EMAIL_1", "").strip().lower()
+    e2 = os.getenv("ADMIN_EMAIL_2", "").strip().lower()
+    return {e for e in (e1, e2) if e}
+
+
 async def _require_admin(request: Request) -> None:
     admin_key = os.getenv("ADMIN_API_KEY", "").strip()
     sb_url = os.getenv("SUPABASE_URL", "").strip().rstrip("/")
     sb_service = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     if not admin_key and not (sb_url and sb_service):
-        return
+        raise HTTPException(status_code=503, detail="Admin auth is not configured")
 
     req_key = request.headers.get("X-Admin-Key", "").strip()
     if admin_key and req_key and hmac.compare_digest(req_key, admin_key):
         return
 
-    auth = request.headers.get("Authorization", "").strip()
-    if auth.lower().startswith("bearer ") and sb_url and sb_service:
-        token = auth[7:].strip()
-        if token:
-            try:
-                async with httpx.AsyncClient(timeout=5.0) as client:
-                    res = await client.get(
-                        f"{sb_url}/auth/v1/user",
-                        headers={"apikey": sb_service, "Authorization": f"Bearer {token}"},
-                    )
-                if res.status_code == 200:
-                    user = res.json()
-                    role = str((user.get("app_metadata") or {}).get("role") or "").strip().lower()
-                    email = str(user.get("email") or "").strip().lower()
-                    allowed_emails = {
-                        e.strip().lower()
-                        for e in os.getenv("ADMIN_EMAILS", "admin@gmail.com").split(",")
-                        if e.strip()
-                    }
-                    if (email and email in allowed_emails) or role == "admin":
-                        return
-                    user_id = str(user.get("id") or "").strip()
-                    sb = store._get_supabase()
-                    if sb and user_id:
-                        try:
-                            prof = sb.table("profiles").select("role").eq("id", user_id).maybe_single().execute()
-                            if str((prof.data or {}).get("role") or "").strip().lower() == "admin":
-                                return
-                        except Exception as exc:
-                            logger.warning("Admin profile role check failed for %s: %s", user_id, exc)
-                    raise HTTPException(status_code=403, detail="Admin access required")
-            except HTTPException:
-                raise
-            except Exception as exc:
-                logger.warning("Admin auth verification failed: %s", exc)
+    user = await _get_verified_user(request)
+    if user:
+        email = str(user.get("email") or "").strip().lower()
+        if email and email in _allowed_admin_emails():
+            return
+        raise HTTPException(status_code=403, detail="Admin access required")
 
     raise HTTPException(status_code=401, detail="Admin authentication required")
 
@@ -757,7 +747,9 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
     incoming = {k: v for k, v in order.items() if k not in ("user_id", "user_email", "guest_session_id")}
     if existing:
         await _require_admin(request)
-        payload = {**existing, **{k: v for k, v in incoming.items() if v is not None}}
+        if order.get("create_only") is True:
+            raise HTTPException(status_code=409, detail=f"Order {oid} already exists")
+        payload = {**existing, **{k: v for k, v in incoming.items() if k not in ("create_only",) and v is not None}}
         payload["order_id"] = oid
         payload["user_id"] = existing.get("user_id")
         payload["user_email"] = existing.get("user_email")
@@ -840,9 +832,25 @@ def _set_audio_url(call_id: str, audio_url: str) -> None:
         logger.warning("Local store update audio_url failed for %s: %s", call_id, exc)
 
 
+ALLOWED_AUDIO_TYPES = {"audio/webm", "video/webm", "audio/ogg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/mpeg"}
+
+
 @app.post("/api/calls/{call_id}/audio")
-async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[str, Any]:
+async def upload_call_audio(call_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    auth_user = await _get_verified_user(request)
+    if not auth_user:
+        raise HTTPException(status_code=401, detail="Login required to upload recording")
     cid = _safe_call_id(call_id)
+    matching = next((c for c in store.list_calls(include_all=True) if str(c.get("call_id") or c.get("id") or "") == cid), None)
+    if not matching:
+        raise HTTPException(status_code=404, detail="Call not found")
+    if str(matching.get("user_id") or "") != auth_user["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to upload recording for this call")
+
+    ctype = str(file.content_type or "").split(";", 1)[0].strip().lower()
+    if ctype not in ALLOWED_AUDIO_TYPES:
+        raise HTTPException(status_code=415, detail="Unsupported audio format")
+
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio file")
@@ -926,3 +934,21 @@ async def api_put_settings(settings: dict[str, Any], request: Request) -> dict[s
     saved_cfg = store.save_settings(settings)
     await _hub.broadcast("settings")
     return saved_cfg
+
+
+@app.get("/api/audit-logs")
+async def api_get_audit_logs(request: Request) -> list[dict[str, Any]]:
+    await _require_admin(request)
+    return store.list_audit_logs()
+
+
+@app.post("/api/audit-logs")
+async def api_post_audit_log(entry: dict[str, Any], request: Request) -> dict[str, Any]:
+    await _require_admin(request)
+    user = await _get_verified_user(request)
+    payload = {
+        **entry,
+        "author_id": (user or {}).get("id"),
+        "author": entry.get("author") or (user or {}).get("email") or "Admin",
+    }
+    return store.add_audit_log(payload)

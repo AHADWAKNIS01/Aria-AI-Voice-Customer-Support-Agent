@@ -41,7 +41,8 @@ import {
   RefreshCw,
   Zap,
   Shield,
-  ArrowLeft
+  ArrowLeft,
+  Plus
 } from 'lucide-react';
 import {
   AI_CONFIG_KEY,
@@ -368,7 +369,30 @@ export default function AdminPortal({
   // AI Config & Audit
   const savedConfig = aiConfig || DEFAULT_AI_CONFIG;
   const [draftConfig, setDraftConfig] = useState(savedConfig);
-  const [auditLog, setAuditLog] = useState(() => readStorage(STORAGE_AUDIT, DEFAULT_AUDIT));
+  const [auditLog, setAuditLog] = useState(DEFAULT_AUDIT);
+
+  // Load admin audit log from Supabase via backend API (admin-only)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${API_BASE}/api/audit-logs`, { headers });
+        if (!res.ok) return;
+        const rows = await res.json();
+        if (active && Array.isArray(rows)) {
+          setAuditLog(rows.map((r) => ({
+            id: r.id,
+            version: r.version,
+            time: r.created_at ? new Date(r.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '',
+            author: r.author || 'Admin',
+            summary: r.summary || ''
+          })));
+        }
+      } catch {}
+    })();
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     setDraftConfig({
@@ -440,6 +464,69 @@ export default function AdminPortal({
   const [orderSearch, setOrderSearch] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
   const [orderError, setOrderError] = useState('');
+  const [addOrderOpen, setAddOrderOpen] = useState(false);
+  const [addingOrder, setAddingOrder] = useState(false);
+  const [addOrderError, setAddOrderError] = useState('');
+  const [newOrder, setNewOrder] = useState({
+    order_id: '',
+    customer_name: '',
+    phone_last4: '',
+    items: '',
+    total: '',
+    payment_type: 'Prepaid',
+    status: 'Processing',
+    notes: ''
+  });
+
+  const handleAddOrder = async (e) => {
+    e.preventDefault();
+    setAddOrderError('');
+    const oid = newOrder.order_id.trim().toUpperCase();
+    const cname = newOrder.customer_name.trim();
+    const p4 = newOrder.phone_last4.replace(/\D/g, '');
+    const items = newOrder.items.trim();
+    const total = Number(newOrder.total);
+    if (!oid || !/^ORD-\d+$/i.test(oid)) return setAddOrderError('Order ID required (e.g. ORD-201).');
+    if ((orders || []).some((o) => String(o.order_id || '').toUpperCase() === oid)) return setAddOrderError(`Order ${oid} already exists.`);
+    if (!cname) return setAddOrderError('Customer name is required.');
+    if (p4.length !== 4) return setAddOrderError('Phone last 4 digits must be exactly 4 numbers.');
+    if (!items) return setAddOrderError('Items description is required.');
+    if (!Number.isFinite(total) || total <= 0) return setAddOrderError('Total value must be greater than 0.');
+    setAddingOrder(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/api/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+          create_only: true,
+          order_id: oid,
+          customer_name: cname,
+          phone_last4: p4,
+          items,
+          total,
+          payment_type: newOrder.payment_type,
+          status: newOrder.status,
+          cancel_eligible: newOrder.status === 'Processing',
+          notes: newOrder.notes.trim() || newOrder.status,
+          est_delivery: newOrder.notes.trim() || '3–5 business days'
+        })
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `HTTP ${res.status}`);
+      }
+      const saved = await res.json();
+      setOrders?.((prev) => [saved, ...prev.filter((o) => String(o.order_id).toUpperCase() !== oid)]);
+      setNewOrder({ order_id: '', customer_name: '', phone_last4: '', items: '', total: '', payment_type: 'Prepaid', status: 'Processing', notes: '' });
+      setAddOrderOpen(false);
+      onNotify?.(`Added order ${oid} — ready for call verification.`);
+    } catch (err) {
+      setAddOrderError(err?.message || 'Failed to add order.');
+    } finally {
+      setAddingOrder(false);
+    }
+  };
 
   useEffect(() => {
     try { localStorage.setItem(STORAGE_GLASS, JSON.stringify(glassPreset)); } catch {}
@@ -713,12 +800,19 @@ export default function AdminPortal({
       id: `aud-${Date.now()}`,
       version: nextVersion,
       time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-      author: session?.name || 'Admin',
+      author: session?.email || session?.name || 'Admin',
       summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength}${savedRemote ? ' · synced to /api/settings' : ` · saved locally (${saveErr || 'offline'})`}.`
     };
-    const nextAudit = [entry, ...auditLog].slice(0, 15);
+    const nextAudit = [entry, ...auditLog].slice(0, 30);
     setAuditLog(nextAudit);
-    try { localStorage.setItem(STORAGE_AUDIT, JSON.stringify(nextAudit)); } catch {}
+    try {
+      const authHeaders = await getAuthHeaders();
+      await fetch(`${API_BASE}/api/audit-logs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(entry)
+      });
+    } catch {}
     onNotify?.(savedRemote ? `AI Config ${nextVersion} published live!` : `AI Config ${nextVersion} saved locally (${saveErr || 'backend offline'}).`);
   };
 
@@ -749,8 +843,8 @@ export default function AdminPortal({
   };
 
   const handleExportCSV = () => {
-    const header = ['Call ID', 'Caller', 'Status', 'Duration (s)', 'Sentiment', 'Quality'];
-    const rows = calls.map((c) => [c.callCode || c.id, c.name, c.status, c.durationSec || 0, c.sentiment || 'Neutral', c.aiQualityScore || '']);
+    const header = ['Call ID', 'Caller', 'User Email', 'Status', 'Duration (s)', 'Sentiment', 'Quality'];
+    const rows = calls.map((c) => [c.callCode || c.id, c.name, c.user_email || '—', c.status, c.durationSec || 0, c.sentiment || 'Neutral', c.aiQualityScore || '']);
     const csv = [header, ...rows].map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
@@ -792,7 +886,7 @@ export default function AdminPortal({
     return calls.filter((c) => {
       const sent = (c.sentiment === 'Review' || c.sentiment === 'Negative') ? 'Needs Review' : (c.sentiment || 'Neutral');
       const matchSent = callSentimentFilter === 'All' || sent === callSentimentFilter;
-      const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.callCode || '').toLowerCase().includes(q) || (c.summary || '').toLowerCase().includes(q);
+      const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.user_email || '').toLowerCase().includes(q) || (c.callCode || '').toLowerCase().includes(q) || (c.summary || '').toLowerCase().includes(q);
       return matchSent && matchQ;
     });
   }, [calls, callSearch, callSentimentFilter]);
@@ -1479,6 +1573,7 @@ export default function AdminPortal({
                     return (
                     <button key={key} type="button" onClick={() => setSelectedCallId(key)} className={`w-full text-left p-3 rounded-xl border cursor-pointer ${getCid(selectedCall) === key ? 'bg-purple-500/20 border-purple-400/50' : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'}`}>
                       <div className="flex items-center justify-between"><span className="text-[13px] font-semibold text-white truncate">{c.name}</span><span className="text-[11px] text-[#9CA3AF] tabular-nums">{formatSec(c.durationSec)}</span></div>
+                      <div className="text-[10.5px] text-[#5EEAD4]/85 truncate mt-0.5">{c.user_email || '—'}</div>
                       <div className="text-[11px] text-[#9CA3AF] mt-0.5 tabular-nums">{c.callCode || key} · {c.status}</div>
                     </button>
                     );
@@ -1490,7 +1585,7 @@ export default function AdminPortal({
                     <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                       <div>
                         <h3 className="text-[16px] font-semibold text-white">{selectedCall.name}</h3>
-                        <p className="text-[11.5px] text-[#9CA3AF] tabular-nums">{selectedCall.timestamp} · {selectedCall.callCode || selectedCall.id}</p>
+                        <p className="text-[11.5px] text-[#9CA3AF] tabular-nums">{selectedCall.user_email || '—'} · {selectedCall.timestamp} · {selectedCall.callCode || selectedCall.id}</p>
                       </div>
                       <span className="text-[13px] font-semibold text-[#5EEAD4] tabular-nums">{formatSec(selectedCall.durationSec)}</span>
                     </div>
@@ -1685,12 +1780,41 @@ export default function AdminPortal({
                     <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input id="admin-orders-search" name="adminOrdersSearch" type="text" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="Search order ID, customer, product..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#101217]/80 border border-white/10 text-[12.5px] text-white outline-none focus:border-purple-400/50" />
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {['All', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((st) => (
                       <button key={st} type="button" onClick={() => setOrderStatusFilter(st)} className={`px-3 py-1 rounded-full text-[11.5px] font-medium border cursor-pointer ${orderStatusFilter === st ? 'bg-teal-500/25 border-teal-400/50 text-teal-100' : 'bg-white/[0.04] border-white/10 text-[#D1D5DB]'}`}>{st}</button>
                     ))}
+                    <button type="button" onClick={() => { setAddOrderOpen((v) => !v); setAddOrderError(''); }} className="ml-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#7C3AED] to-[#14B8A6] text-white text-[12px] font-semibold flex items-center gap-1 cursor-pointer hover:brightness-110">
+                      <Plus className="w-3.5 h-3.5" />Add Order
+                    </button>
                   </div>
                 </div>
+                {addOrderOpen && (
+                  <form onSubmit={handleAddOrder} className="rounded-xl p-3.5 bg-[#101217]/90 border border-purple-400/30 space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[12px]">
+                      <input type="text" required value={newOrder.order_id} onChange={(e) => setNewOrder((o) => ({ ...o, order_id: e.target.value }))} placeholder="Order ID (e.g. ORD-201)" className="h-9 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none focus:border-purple-400/60" />
+                      <input type="text" required value={newOrder.customer_name} onChange={(e) => setNewOrder((o) => ({ ...o, customer_name: e.target.value }))} placeholder="Customer name" className="h-9 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none focus:border-purple-400/60" />
+                      <input type="text" required maxLength={4} value={newOrder.phone_last4} onChange={(e) => setNewOrder((o) => ({ ...o, phone_last4: e.target.value.replace(/\D/g, '').slice(0, 4) }))} placeholder="Phone last 4 (e.g. 9876)" className="h-9 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none focus:border-purple-400/60 font-mono" />
+                      <input type="number" required min="1" step="1" value={newOrder.total} onChange={(e) => setNewOrder((o) => ({ ...o, total: e.target.value }))} placeholder="Total (₹)" className="h-9 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none focus:border-purple-400/60" />
+                      <input type="text" required value={newOrder.items} onChange={(e) => setNewOrder((o) => ({ ...o, items: e.target.value }))} placeholder="Items (e.g. Vitamin C Serum)" className="h-9 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none focus:border-purple-400/60 sm:col-span-2" />
+                      <select value={newOrder.payment_type} onChange={(e) => setNewOrder((o) => ({ ...o, payment_type: e.target.value }))} className="h-9 px-2.5 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none">
+                        <option value="Prepaid">Prepaid</option>
+                        <option value="COD">COD</option>
+                      </select>
+                      <select value={newOrder.status} onChange={(e) => setNewOrder((o) => ({ ...o, status: e.target.value }))} className="h-9 px-2.5 rounded-lg bg-[#1A1C24] border border-white/10 text-white outline-none">
+                        {['Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
+                      </select>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input type="text" value={newOrder.notes} onChange={(e) => setNewOrder((o) => ({ ...o, notes: e.target.value }))} placeholder="Optional notes / ETA" className="flex-1 min-w-[200px] h-8 px-3 rounded-lg bg-[#1A1C24] border border-white/10 text-[12px] text-white outline-none focus:border-purple-400/60" />
+                      <div className="flex items-center gap-2">
+                        <button type="button" onClick={() => setAddOrderOpen(false)} className="px-3 py-1.5 rounded-lg bg-white/[0.06] text-[#D1D5DB] text-[12px] cursor-pointer">Cancel</button>
+                        <button type="submit" disabled={addingOrder} className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-[12px] font-semibold cursor-pointer">{addingOrder ? 'Saving...' : 'Save Order'}</button>
+                      </div>
+                    </div>
+                    {addOrderError && <div className="text-[11.5px] text-rose-300">{addOrderError}</div>}
+                  </form>
+                )}
                 {orderError && (
                   <div className="rounded-xl px-3.5 py-2 bg-rose-500/15 border border-rose-400/35 text-rose-200 text-[12px] flex items-center justify-between">
                     <span>{orderError}</span>

@@ -447,3 +447,45 @@ def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
 
 def storage_mode() -> str:
     return "supabase+json" if _get_supabase() else "json"
+
+
+# ---------------- Audit Logs (admin-only) ----------------
+
+def list_audit_logs(limit: int = 30) -> list[dict[str, Any]]:
+    sb = _get_supabase()
+    if sb:
+        try:
+            res = sb.table("audit_logs").select("*").order("created_at", desc=True).limit(limit).execute()
+            if res.data is not None:
+                return list(res.data)
+        except Exception as exc:
+            logger.warning("Supabase list_audit_logs failed; falling back to local JSON: %s", exc)
+    with _LOCK:
+        logs = _read_local().get("audit_logs", [])
+        return logs[:limit] if isinstance(logs, list) else []
+
+
+def add_audit_log(entry: dict[str, Any]) -> dict[str, Any]:
+    saved = {
+        "id": str(entry.get("id") or f"aud-{int(datetime.now(timezone.utc).timestamp() * 1000)}"),
+        "version": str(entry.get("version") or "v1.0"),
+        "author_id": entry.get("author_id") or None,
+        "author": str(entry.get("author") or "Admin"),
+        "summary": str(entry.get("summary") or "").strip(),
+        "created_at": entry.get("created_at") or datetime.now(timezone.utc).isoformat(),
+    }
+    sb = _get_supabase()
+    if sb:
+        try:
+            sb.table("audit_logs").insert(saved).execute()
+        except Exception as exc:
+            logger.warning("Supabase add_audit_log failed; saved to local JSON: %s", exc)
+    with _LOCK:
+        data = _read_local()
+        logs = data.get("audit_logs")
+        if not isinstance(logs, list):
+            logs = []
+        logs.insert(0, saved)
+        data["audit_logs"] = logs[:50]
+        _write_local(data)
+    return saved
