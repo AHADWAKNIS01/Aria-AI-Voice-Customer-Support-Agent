@@ -879,9 +879,6 @@ export default function App() {
                       <button type="button" onClick={() => { setShowProfileMenu(false); navigate('/'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#D1D5DB] hover:bg-white/[0.06] cursor-pointer">
                         Store Landing
                       </button>
-                      <button type="button" onClick={() => { setShowProfileMenu(false); openAdmin('/admin/dashboard'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#C084FC] hover:bg-purple-500/15 cursor-pointer">
-                        Admin Portal
-                      </button>
                       <button type="button" onClick={handleLogout} className="w-full text-left px-2.5 py-1.5 rounded-lg text-red-300 hover:bg-red-500/10 cursor-pointer">
                         Logout
                       </button>

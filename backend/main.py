@@ -841,7 +841,15 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
     if not auth_user:
         raise HTTPException(status_code=401, detail="Login required to upload recording")
     cid = _safe_call_id(call_id)
-    matching = next((c for c in store.list_calls(include_all=True) if str(c.get("call_id") or c.get("id") or "") == cid), None)
+    def _matches_cid(c: dict[str, Any]) -> bool:
+        return str(c.get("call_id") or "") == cid or str(c.get("id") or "") == cid.lower()
+
+    matching = next((c for c in store.list_calls(include_all=True) if _matches_cid(c)), None)
+    if not matching:
+        with store._LOCK:
+            matching = next((c for c in store._read_local().get("calls", []) if _matches_cid(c)), None)
+    if not matching:
+        matching = _ACTIVE_CALLS.get(cid)
     if not matching:
         raise HTTPException(status_code=404, detail="Call not found")
     if str(matching.get("user_id") or "") != auth_user["id"]:
@@ -952,3 +960,121 @@ async def api_post_audit_log(entry: dict[str, Any], request: Request) -> dict[st
         "author": entry.get("author") or (user or {}).get("email") or "Admin",
     }
     return store.add_audit_log(payload)
+
+
+@app.get("/api/admin/dashboard")
+async def api_admin_dashboard(request: Request) -> dict[str, Any]:
+    await _require_admin(request)
+    all_calls = store.list_calls(include_all=True)
+    all_orders = store.list_orders(include_all=True)
+
+    profiles_by_key: dict[str, str] = {}
+    sb = store._get_supabase()
+    if sb:
+        try:
+            prof_res = sb.table("profiles").select("id,email,full_name").execute()
+            for p in (prof_res.data or []):
+                em = str(p.get("email") or "").strip().lower()
+                if em:
+                    profiles_by_key[em] = em
+        except Exception as exc:
+            logger.warning("Admin dashboard profiles query failed: %s", exc)
+
+    user_agg: dict[str, dict[str, Any]] = {}
+    for em in profiles_by_key:
+        user_agg[em] = {
+            "email": em,
+            "total_calls": 0,
+            "solved": 0,
+            "unresolved": 0,
+            "unverified": 0,
+            "incomplete": 0,
+            "total_sec": 0,
+            "last_call_at": None,
+        }
+
+    solved = unresolved = unverified = incomplete = 0
+    pos = neu = neg = total_sec = 0
+
+    for c in all_calls:
+        st = store.normalize_call_status(c.get("resolution_status") or c.get("status"))
+        if st == "solved":
+            solved += 1
+        elif st == "unresolved":
+            unresolved += 1
+        elif st == "unverified":
+            unverified += 1
+        else:
+            incomplete += 1
+
+        sent = str(c.get("customer_sentiment") or c.get("sentiment") or "NEUTRAL").strip().upper()
+        if sent == "POSITIVE":
+            pos += 1
+        elif sent in ("NEGATIVE", "REVIEW", "NEEDS REVIEW"):
+            neg += 1
+        else:
+            neu += 1
+
+        dur = int(c.get("duration_sec") or c.get("durationSec") or 0)
+        total_sec += dur
+
+        em = str(c.get("user_email") or "").strip().lower() or "—"
+        if em not in user_agg:
+            user_agg[em] = {
+                "email": em,
+                "total_calls": 0,
+                "solved": 0,
+                "unresolved": 0,
+                "unverified": 0,
+                "incomplete": 0,
+                "total_sec": 0,
+                "last_call_at": None,
+            }
+        u = user_agg[em]
+        u["total_calls"] += 1
+        u[st] += 1
+        u["total_sec"] += dur
+        ts = c.get("created_at") or c.get("display_timestamp")
+        if ts and (not u["last_call_at"] or str(ts) > str(u["last_call_at"])):
+            u["last_call_at"] = str(ts)
+
+    total_calls = len(all_calls)
+    users_list = []
+    for u in user_agg.values():
+        tc = u["total_calls"]
+        users_list.append({
+            "email": u["email"],
+            "total_calls": tc,
+            "solved": u["solved"],
+            "unresolved": u["unresolved"],
+            "unverified": u["unverified"],
+            "incomplete": u["incomplete"],
+            "avg_duration_sec": int(round(u["total_sec"] / tc)) if tc else 0,
+            "last_call_at": u["last_call_at"],
+        })
+    users_list.sort(key=lambda x: (-x["total_calls"], x["email"]))
+
+    named_users_count = len([u for u in users_list if u["email"] != "—"])
+    return {
+        "total_users": named_users_count,
+        "stats": {
+            "total_users": named_users_count,
+            "total_calls": total_calls,
+            "solved": solved,
+            "unresolved": unresolved,
+            "unverified": unverified,
+            "incomplete": incomplete,
+            "resolution_rate": int(round((solved / total_calls) * 100)) if total_calls else 0,
+            "avg_duration_sec": int(round(total_sec / total_calls)) if total_calls else 0,
+            "positive_count": pos,
+            "neutral_count": neu,
+            "negative_count": neg,
+            "positive_pct": int(round((pos / total_calls) * 100)) if total_calls else 0,
+            "neutral_pct": int(round((neu / total_calls) * 100)) if total_calls else 0,
+            "negative_pct": int(round((neg / total_calls) * 100)) if total_calls else 0,
+            "total_orders": len(all_orders),
+        },
+        "users": users_list,
+        "calls": all_calls,
+        "orders": all_orders,
+    }

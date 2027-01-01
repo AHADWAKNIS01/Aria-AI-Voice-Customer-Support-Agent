@@ -370,6 +370,37 @@ export default function AdminPortal({
   const savedConfig = aiConfig || DEFAULT_AI_CONFIG;
   const [draftConfig, setDraftConfig] = useState(savedConfig);
   const [auditLog, setAuditLog] = useState(DEFAULT_AUDIT);
+  const [publishError, setPublishError] = useState('');
+  const [publishingCfg, setPublishingCfg] = useState(false);
+  const [dashData, setDashData] = useState(null);
+  const [dashError, setDashError] = useState('');
+  const [userSearch, setUserSearch] = useState('');
+
+  // Load admin dashboard metrics directly from DB (refreshes when calls/orders change)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${API_BASE}/api/admin/dashboard`, { headers, cache: 'no-store' });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body?.detail || `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+        if (active) {
+          setDashData(data);
+          setDashError('');
+        }
+      } catch (err) {
+        if (active) {
+          setDashData(null);
+          setDashError(`Dashboard load failed: ${err?.message || 'Backend error'}`);
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [calls.length, orders.length, activePage]);
 
   // Load admin audit log from Supabase via backend API (admin-only)
   useEffect(() => {
@@ -779,8 +810,8 @@ export default function AdminPortal({
   const handleSavePublish = async () => {
     const nextVersion = bumpVersion(savedConfig.version);
     const published = { ...draftConfig, version: nextVersion };
-    let savedRemote = false;
-    let saveErr = '';
+    setPublishError('');
+    setPublishingCfg(true);
     try {
       const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/settings`, {
@@ -788,32 +819,40 @@ export default function AdminPortal({
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(mapCfgToBackend(published))
       });
-      savedRemote = res.ok;
-      if (!res.ok) saveErr = `HTTP ${res.status}`;
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        const detail = errBody?.detail || `HTTP ${res.status}`;
+        throw new Error(`Save failed (${detail})`);
+      }
+      const savedRemote = await res.json().catch(() => published);
+      if (savedRemote?.storage_warning) {
+        throw new Error(`Supabase error: ${savedRemote.storage_warning}`);
+      }
+      onConfigChange?.(published, { skipPersist: true });
+      const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
+      const entry = {
+        id: `aud-${Date.now()}`,
+        version: nextVersion,
+        time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
+        author: session?.email || session?.name || 'Admin',
+        summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength} · saved live.`
+      };
+      setAuditLog((prev) => [entry, ...prev].slice(0, 30));
+      try {
+        await fetch(`${API_BASE}/api/audit-logs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          body: JSON.stringify(entry)
+        });
+      } catch {}
+      onNotify?.(`AI Config ${nextVersion} published live!`);
     } catch (err) {
-      saveErr = err?.message || 'Backend offline';
+      const msg = err?.message || 'Failed to save voice settings to server.';
+      setPublishError(msg);
+      onNotify?.(msg);
+    } finally {
+      setPublishingCfg(false);
     }
-    onConfigChange?.(published, { skipPersist: true });
-    try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(published)); } catch {}
-    const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
-    const entry = {
-      id: `aud-${Date.now()}`,
-      version: nextVersion,
-      time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-      author: session?.email || session?.name || 'Admin',
-      summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength}${savedRemote ? ' · synced to /api/settings' : ` · saved locally (${saveErr || 'offline'})`}.`
-    };
-    const nextAudit = [entry, ...auditLog].slice(0, 30);
-    setAuditLog(nextAudit);
-    try {
-      const authHeaders = await getAuthHeaders();
-      await fetch(`${API_BASE}/api/audit-logs`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
-        body: JSON.stringify(entry)
-      });
-    } catch {}
-    onNotify?.(savedRemote ? `AI Config ${nextVersion} published live!` : `AI Config ${nextVersion} saved locally (${saveErr || 'backend offline'}).`);
   };
 
   const handleRunSimulator = async (promptText) => {
@@ -1129,28 +1168,114 @@ export default function AdminPortal({
           {/* PAGE: DASHBOARD */}
           {activePage === 'dashboard' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-                {(() => {
-                  const cm = computeCallMetrics(calls);
-                  return [
-                    { label: 'Recorded Calls', value: String(cm.total), delta: 'Live', icon: PhoneCall },
-                    { label: 'AI Resolution Rate', value: `${cm.resolutionRate}%`, delta: `${cm.resolved}/${cm.total}`, icon: Sparkles },
-                    { label: 'Avg. Handle Time', value: avgDuration, delta: 'Live', icon: Clock },
-                    { label: 'Positive Sentiment', value: `${sentimentStats.posPct}%`, delta: `${orders.length} Orders`, icon: TrendingUp }
-                  ];
-                })().map((kpi) => {
-                  const Icon = kpi.icon;
-                  return (
-                    <div key={kpi.label} className="aria-glass rounded-xl p-4 flex flex-col justify-between gap-2">
-                      <div className="flex items-center justify-between text-[#9CA3AF] text-[12px]"><span>{kpi.label}</span><Icon className="w-4 h-4 text-[#C084FC]" /></div>
-                      <div className="flex items-end justify-between">
-                        <span className="text-[28px] font-semibold text-white tabular-nums leading-none">{kpi.value}</span>
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 tabular-nums">{kpi.delta}</span>
+              {dashError && (
+                <div className="rounded-xl px-4 py-3 bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[12.5px] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" />{dashError}</span>
+                  <button type="button" onClick={() => setActivePage('dashboard')} className="text-[11px] underline cursor-pointer">Retry</button>
+                </div>
+              )}
+              {(() => {
+                const dStats = dashData?.stats;
+                const activeCalls = Array.isArray(dashData?.calls) ? dashData.calls : calls;
+                const activeOrders = Array.isArray(dashData?.orders) ? dashData.orders : orders;
+                const cm = computeCallMetrics(activeCalls);
+                const totalUsers = dStats ? dStats.total_users : new Set(activeCalls.map((c) => (c.user_email || '').trim().toLowerCase()).filter(Boolean)).size;
+                const totalCalls = dStats ? dStats.total_calls : cm.total;
+                const solved = dStats ? dStats.solved : cm.solved;
+                const unresolved = dStats ? dStats.unresolved : cm.unresolved;
+                const unverified = dStats ? dStats.unverified : cm.unverified;
+                const incomplete = dStats ? dStats.incomplete : cm.incomplete;
+                const resRate = dStats ? dStats.resolution_rate : cm.resolutionRate;
+                const posCount = dStats ? dStats.positive_count : cm.positive;
+                const posPct = dStats ? dStats.positive_pct : sentimentStats.posPct;
+                const avgHandle = dStats ? formatSec(dStats.avg_duration_sec) : avgDuration;
+                const totalOrders = dStats ? dStats.total_orders : activeOrders.length;
+                const dashUsers = (Array.isArray(dashData?.users) ? dashData.users : []).filter((u) => {
+                  const q = userSearch.trim().toLowerCase();
+                  return !q || String(u.email || '').toLowerCase().includes(q);
+                });
+                return (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                      {[
+                        { label: 'Total Users', value: dashError ? '—' : String(totalUsers), delta: 'Live', icon: Shield },
+                        { label: 'Recorded Calls', value: dashError ? '—' : String(totalCalls), delta: 'Live', icon: PhoneCall },
+                        { label: 'AI Resolution Rate', value: dashError ? '—' : `${resRate}%`, delta: `${solved}/${totalCalls}`, icon: Sparkles },
+                        { label: 'Avg. Handle Time', value: dashError ? '—' : avgHandle, delta: 'Live', icon: Clock },
+                        { label: 'Positive Sentiment', value: dashError ? '—' : `${posPct}%`, delta: `${posCount}/${totalCalls}`, icon: TrendingUp },
+                        { label: 'Total Orders', value: dashError ? '—' : String(totalOrders), delta: 'DB', icon: Package }
+                      ].map((kpi) => {
+                        const Icon = kpi.icon;
+                        return (
+                          <div key={kpi.label} className="aria-glass rounded-xl p-4 flex flex-col justify-between gap-2">
+                            <div className="flex items-center justify-between text-[#9CA3AF] text-[12px]"><span>{kpi.label}</span><Icon className="w-4 h-4 text-[#C084FC]" /></div>
+                            <div className="flex items-end justify-between">
+                              <span className="text-[28px] font-semibold text-white tabular-nums leading-none">{kpi.value}</span>
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 tabular-nums">{kpi.delta}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                      {[
+                        { label: 'Solved', value: dashError ? '—' : solved, cls: 'text-emerald-300 border-emerald-400/25 bg-emerald-500/10' },
+                        { label: 'Unresolved', value: dashError ? '—' : unresolved, cls: 'text-amber-300 border-amber-400/25 bg-amber-500/10' },
+                        { label: 'Unverified', value: dashError ? '—' : unverified, cls: 'text-rose-300 border-rose-400/25 bg-rose-500/10' },
+                        { label: 'Incomplete', value: dashError ? '—' : incomplete, cls: 'text-[#D1D5DB] border-white/15 bg-white/[0.04]' }
+                      ].map((st) => (
+                        <div key={st.label} className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between ${st.cls}`}>
+                          <span className="text-[12px] font-medium">{st.label}</span>
+                          <span className="text-[18px] font-semibold tabular-nums">{st.value}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="aria-glass rounded-xl p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-[15px] font-semibold text-white">Users ({dashUsers.length})</h2>
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input id="admin-users-search" name="adminUsersSearch" type="text" value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user email..." className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#101217]/80 border border-white/10 text-[12px] text-white outline-none focus:border-purple-400/50" />
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[12px] min-w-[700px]">
+                          <thead>
+                            <tr className="text-[#9CA3AF] border-b border-white/[0.08] text-[11px]">
+                              <th className="py-2 px-2">Email</th>
+                              <th className="py-2 px-2">Total</th>
+                              <th className="py-2 px-2">Solved</th>
+                              <th className="py-2 px-2">Unresolved</th>
+                              <th className="py-2 px-2">Unverified</th>
+                              <th className="py-2 px-2">Incomplete</th>
+                              <th className="py-2 px-2">Avg Time</th>
+                              <th className="py-2 px-2">Last Call</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dashUsers.length === 0 ? (
+                              <tr><td colSpan={8} className="py-5 text-center text-[#6B7280]">{dashError ? 'Unable to load users.' : 'No users found.'}</td></tr>
+                            ) : dashUsers.map((u) => (
+                              <tr key={u.email} className="border-b border-white/[0.05] hover:bg-white/[0.03] tabular-nums">
+                                <td className="py-2.5 px-2 text-[#5EEAD4] font-medium">{u.email}</td>
+                                <td className="py-2.5 px-2 text-white font-semibold">{u.total_calls}</td>
+                                <td className="py-2.5 px-2 text-emerald-300">{u.solved}</td>
+                                <td className="py-2.5 px-2 text-amber-300">{u.unresolved}</td>
+                                <td className="py-2.5 px-2 text-rose-300">{u.unverified}</td>
+                                <td className="py-2.5 px-2 text-[#9CA3AF]">{u.incomplete}</td>
+                                <td className="py-2.5 px-2 text-[#D1D5DB]">{formatSec(u.avg_duration_sec)}</td>
+                                <td className="py-2.5 px-2 text-[#9CA3AF]">{u.last_call_at ? new Date(u.last_call_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+                  </>
+                );
+              })()}
 
               <div className="aria-glass rounded-xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 border border-purple-400/30" style={{ background: 'linear-gradient(100deg, rgba(147,51,234,0.14), rgba(99,102,241,0.08), rgba(45,212,191,0.1))' }}>
                 <div className="space-y-2.5">
@@ -1267,6 +1392,7 @@ export default function AdminPortal({
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500/80 to-indigo-500/80 flex items-center justify-center text-[11.5px] font-bold text-white">{initialsOf(c.name)}</div>
                           <div>
                             <div className="text-[13px] font-semibold text-white">{c.name}</div>
+                            <div className="text-[10.5px] text-[#5EEAD4]/85 truncate">{c.user_email || '—'}</div>
                             <div className="text-[11px] text-[#9CA3AF] tabular-nums">{c.callCode || key} · {formatSec(c.durationSec)} · {c.timestamp}</div>
                           </div>
                         </div>
@@ -1306,18 +1432,20 @@ export default function AdminPortal({
           {activePage === 'voice-manager' && (
             <div className="space-y-4">
               <div className="aria-glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   <span className="text-[13px] text-[#D1D5DB]">Active Version: <strong className="text-white tabular-nums">{savedConfig.version}</strong></span>
-                  {hasUnsavedChanges
+                  {publishError
+                    ? <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/20 border border-rose-400/45 text-rose-200">{publishError}</span>
+                    : hasUnsavedChanges
                     ? <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 border border-amber-400/40 text-amber-200">Unsaved Changes</span>
                     : <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">All Saved Live</span>}
                 </div>
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => { setDraftConfig({ ...DEFAULT_AI_CONFIG, version: savedConfig.version }); onNotify?.('Draft reset to defaults'); }} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer">
+                  <button type="button" onClick={() => { setPublishError(''); setDraftConfig({ ...DEFAULT_AI_CONFIG, version: savedConfig.version }); onNotify?.('Draft reset to defaults'); }} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer">
                     <RotateCcw className="w-3.5 h-3.5" />Reset Defaults
                   </button>
-                  <button type="button" onClick={handleSavePublish} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] text-[12.5px] font-semibold text-white flex items-center gap-1.5 shadow-sm hover:brightness-110 cursor-pointer">
-                    <Save className="w-3.5 h-3.5" />Save &amp; Publish Live
+                  <button type="button" disabled={publishingCfg} onClick={handleSavePublish} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] disabled:opacity-50 text-[12.5px] font-semibold text-white flex items-center gap-1.5 shadow-sm hover:brightness-110 cursor-pointer">
+                    {publishingCfg ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}{publishingCfg ? 'Saving...' : 'Save & Publish Live'}
                   </button>
                 </div>
               </div>

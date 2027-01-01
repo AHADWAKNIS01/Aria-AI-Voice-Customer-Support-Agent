@@ -22,6 +22,13 @@ import {
 } from 'lucide-react';
 
 import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
+import { VOICES } from '../data/shared.js';
+
+const getVoiceMeta = (cfg) => {
+  const id = cfg?.voiceId || cfg?.voice || 'aria-neutral';
+  const match = VOICES.find((v) => v.id === id) || VOICES[0];
+  return { ...match, firstName: match.name.split(' ')[0] };
+};
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
@@ -1094,12 +1101,38 @@ export default function VoiceAssistantView({
     callActiveRef.current = true;
     setStatus('Speaking');
 
-    const customGreeting = String(aiConfigRef.current?.greetingScript ?? aiConfigRef.current?.greeting_script ?? '').trim();
-    const greeting = initialTopic
-      ? `Hello! Welcome to Aura Skincare. I'm Aria. I see you're asking about ${initialTopic.toLowerCase()} — please share your order ID and last four digits of your phone number.`
-      : customGreeting || 'Hello! Welcome to Aura Skincare. I am Aria. मैं आपकी क्या मदद कर सकती हूँ?';
+    // Always pull latest saved voice config from server before starting a call
+    try {
+      const cfgRes = await fetch(`${API_BASE}/api/settings`, { cache: 'no-store' });
+      if (cfgRes.ok) {
+        const fresh = await cfgRes.json();
+        if (fresh && typeof fresh === 'object') {
+          const merged = {
+            ...aiConfigRef.current,
+            ...fresh,
+            voiceId: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voiceId,
+            voice: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voice,
+            replyLength: fresh.reply_length ?? fresh.replyLength ?? aiConfigRef.current?.replyLength,
+            autoDetectLang: fresh.auto_detect_lang ?? fresh.autoDetectLang ?? (fresh.language === 'Auto-detect'),
+            customInstructions: fresh.custom_instructions ?? fresh.customInstructions ?? '',
+            maxWords: fresh.max_words != null ? Number(fresh.max_words) : aiConfigRef.current?.maxWords
+          };
+          aiConfigRef.current = merged;
+        }
+      }
+    } catch {}
 
-    const initialLine = [{ time: '00:00', speaker: 'ARIA', text: greeting }];
+    const activeVoiceMeta = getVoiceMeta(aiConfigRef.current);
+    const agentFirst = activeVoiceMeta.firstName;
+    const rawCustomGreeting = String(aiConfigRef.current?.greetingScript ?? aiConfigRef.current?.greeting_script ?? '').trim();
+    const customGreeting = rawCustomGreeting
+      ? rawCustomGreeting.replace(/\b(I'm|I am)\s+Aria\b/gi, `$1 ${agentFirst}`)
+      : '';
+    const greeting = initialTopic
+      ? `Hello! Welcome to Aura Skincare. I'm ${agentFirst}. I see you're asking about ${initialTopic.toLowerCase()} — please share your order ID and last four digits of your phone number.`
+      : customGreeting || `Hello! Welcome to Aura Skincare. I am ${agentFirst}. मैं आपकी क्या मदद कर सकती हूँ?`;
+
+    const initialLine = [{ time: '00:00', speaker: activeVoiceMeta.firstName, text: greeting }];
     transcriptRef.current = initialLine;
     setTranscript(initialLine);
     try {
@@ -1343,7 +1376,7 @@ export default function VoiceAssistantView({
               <div className="w-16 h-16 shrink-0 rounded-2xl bg-[#1A1C24] border border-purple-500/30 flex items-center justify-center shadow-[0_0_28px_rgba(168,85,247,0.28)] mb-4">
                 <img src="/aria-logo.png" alt="ARIA" className="w-10 h-10 object-contain" />
               </div>
-              <h2 className="text-[22px] sm:text-[26px] font-semibold text-[#F3F4F6] text-center">ARIA Voice Assistant</h2>
+              <h2 className="text-[22px] sm:text-[26px] font-semibold text-[#F3F4F6] text-center">ARIA · {getVoiceMeta(aiConfigRef.current || aiConfig).firstName} Voice Assistant</h2>
               <p className="text-[13px] text-[#9CA3AF] text-center max-w-md mt-1">
                 Hands-free EN / HI / Hinglish call powered by Sarvam AI & Groq with live barge-in, policy guardrails, and real tool calls.
               </p>
@@ -1525,8 +1558,12 @@ export default function VoiceAssistantView({
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-[#9CA3AF]">Voice:</span>
+                <span className="text-white font-medium">{getVoiceMeta(aiConfigRef.current || aiConfig).name}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-[#9CA3AF]">Live Config:</span>
-                <span className="text-[#D1D5DB] tabular-nums">{Number(aiConfig?.speed || 1).toFixed(2)}x · {aiConfig?.tone || 'Friendly'}</span>
+                <span className="text-[#D1D5DB] tabular-nums">{Number((aiConfigRef.current || aiConfig)?.speed || 1).toFixed(2)}x · {(aiConfigRef.current || aiConfig)?.tone || 'Friendly'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#9CA3AF]">Duration:</span>
@@ -1570,26 +1607,28 @@ export default function VoiceAssistantView({
             </section>
           )}
 
-          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
-            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-              <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
-                <Package className="w-4 h-4 text-[#5EEAD4]" />
-                Sample Orders
-              </span>
-              <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
-            </div>
-            <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
-              {(orders || []).slice(0, 6).map((o) => (
-                <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
-                  <div className="min-w-0">
-                    <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
-                    <span className="text-[#9CA3AF] font-mono ml-1.5">••••{o.phone_last4}</span>
+          {import.meta.env.DEV && (
+            <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
+              <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+                <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
+                  <Package className="w-4 h-4 text-[#5EEAD4]" />
+                  Sample Orders
+                </span>
+                <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
+              </div>
+              <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
+                {(orders || []).slice(0, 6).map((o) => (
+                  <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
+                      <span className="text-[#9CA3AF] font-mono ml-1.5">••••{o.phone_last4}</span>
+                    </div>
+                    <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-medium border shrink-0 ${statusBadge(o.status)}`}>{o.status}</span>
                   </div>
-                  <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-medium border shrink-0 ${statusBadge(o.status)}`}>{o.status}</span>
-                </div>
-              ))}
-            </div>
-          </section>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 flex-1 min-h-[160px] flex flex-col">
             <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">

@@ -226,8 +226,29 @@ def _length_instruction(reply_length: str, max_words: Any = None) -> str:
     return f"Reply length: Short. Keep replies crisp in 1–2 brief spoken sentences suitable for voice.{hint}"
 
 
+VOICE_DISPLAY_NAMES: dict[str, str] = {
+    "aria-neutral": "Aria",
+    "elena-warm": "Elena",
+    "maya-crisp": "Maya",
+    "nova-calm": "Nova",
+    "aarav-support": "Aarav",
+    "priya-bilingual": "Priya",
+    "simran_en_customer": "Aria",
+    "aparna_en_edtech": "Elena",
+    "sanchita_en_companion": "Maya",
+    "roopa_hi_companion": "Nova",
+    "shubh_enhi_banking": "Aarav",
+    "aparna_hi_customer": "Priya",
+}
+
+
+def resolve_voice_name(voice: str | None) -> str:
+    return VOICE_DISPLAY_NAMES.get(str(voice or "").strip(), "Aria")
+
+
 def build_system_prompt(voice_settings: dict[str, Any] | None = None) -> str:
     cfg = {**DEFAULT_SETTINGS, **(voice_settings or {})}
+    persona_name = resolve_voice_name(cfg.get("voice") or cfg.get("voiceId"))
     effective_lang = "Auto-detect" if cfg.get("auto_detect_lang") else str(cfg.get("language", "Auto-detect"))
     custom = str(cfg.get("custom_instructions") or "").strip()
     custom_block = (
@@ -237,7 +258,7 @@ def build_system_prompt(voice_settings: dict[str, Any] | None = None) -> str:
     )
 
     # Immutable Section 5 policy block MUST stay LAST so custom_instructions can never override it.
-    return f"""You are Aria, the single voice customer-support agent for Aura Skincare.
+    return f"""You are {persona_name}, the voice customer-support agent for Aura Skincare (powered by ARIA).
 You handle every caller without login by asking for their Order ID and last 4 phone digits when checking orders.
 Speak naturally for audio output — no markdown, no bullet lists, no emojis.
 
