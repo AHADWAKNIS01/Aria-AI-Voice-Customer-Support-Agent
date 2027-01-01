@@ -996,7 +996,9 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
     solved = unresolved = unverified = incomplete = 0
     pos = neu = neg = total_sec = 0
 
-    for c in all_calls:
+    # Exclude calls without a valid user_email from dashboard stats & Users table
+    valid_calls = [c for c in all_calls if str(c.get("user_email") or "").strip()]
+    for c in valid_calls:
         st = store.normalize_call_status(c.get("resolution_status") or c.get("status"))
         if st == "solved":
             solved += 1
@@ -1018,7 +1020,7 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
         dur = int(c.get("duration_sec") or c.get("durationSec") or 0)
         total_sec += dur
 
-        em = str(c.get("user_email") or "").strip().lower() or "—"
+        em = str(c.get("user_email") or "").strip().lower()
         if em not in user_agg:
             user_agg[em] = {
                 "email": em,
@@ -1038,7 +1040,7 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
         if ts and (not u["last_call_at"] or str(ts) > str(u["last_call_at"])):
             u["last_call_at"] = str(ts)
 
-    total_calls = len(all_calls)
+    total_calls = len(valid_calls)
     users_list = []
     for u in user_agg.values():
         tc = u["total_calls"]
@@ -1054,11 +1056,11 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
         })
     users_list.sort(key=lambda x: (-x["total_calls"], x["email"]))
 
-    named_users_count = len([u for u in users_list if u["email"] != "—"])
+    total_users = len(users_list)
     return {
-        "total_users": named_users_count,
+        "total_users": total_users,
         "stats": {
-            "total_users": named_users_count,
+            "total_users": total_users,
             "total_calls": total_calls,
             "solved": solved,
             "unresolved": unresolved,
@@ -1075,6 +1077,13 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
             "total_orders": len(all_orders),
         },
         "users": users_list,
-        "calls": all_calls,
-        "orders": all_orders,
+        "calls": valid_calls,
+        "orders": sorted(
+            all_orders,
+            key=lambda o: (
+                str(o.get("created_at") or ""),
+                int(re.search(r"(\d+)", str(o.get("order_id") or "")).group(1)) if re.search(r"(\d+)", str(o.get("order_id") or "")) else 0,
+            ),
+            reverse=True,
+        ),
     }

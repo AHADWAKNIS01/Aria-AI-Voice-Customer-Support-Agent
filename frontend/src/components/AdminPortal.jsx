@@ -982,17 +982,23 @@ export default function AdminPortal({
   const updateOrderStatus = (orderId, nextStatus) =>
     persistOrderUpdate(orderId, { status: nextStatus, cancel_eligible: nextStatus === 'Processing' }, `${orderId} updated to ${nextStatus}`);
 
+  const dashCalls = useMemo(
+    () => (Array.isArray(dashData?.calls) ? dashData.calls : calls.filter((c) => String(c.user_email || '').trim())),
+    [dashData?.calls, calls]
+  );
+
   const sentimentStats = useMemo(() => {
-    const total = Math.max(1, calls.length);
-    const pos = calls.filter((c) => c.sentiment === 'Positive').length;
-    const rev = calls.filter((c) => c.sentiment === 'Review' || c.sentiment === 'Needs Review' || c.sentiment === 'Negative').length;
-    const neu = Math.max(0, calls.length - pos - rev);
+    const total = Math.max(1, dashCalls.length);
+    const pos = dashCalls.filter((c) => String(c.customer_sentiment || c.sentiment || '').toUpperCase() === 'POSITIVE').length;
+    const neg = dashCalls.filter((c) => ['NEGATIVE', 'REVIEW', 'NEEDS REVIEW'].includes(String(c.customer_sentiment || c.sentiment || '').toUpperCase())).length;
+    const neu = Math.max(0, dashCalls.length - pos - neg);
     return {
       posPct: Math.round((pos / total) * 100),
       neuPct: Math.round((neu / total) * 100),
-      revPct: Math.round((rev / total) * 100)
+      negPct: Math.round((neg / total) * 100),
+      revPct: Math.round((neg / total) * 100)
     };
-  }, [calls]);
+  }, [dashCalls]);
 
   const avgDuration = useMemo(() => {
     if (!calls.length) return '00:00';
@@ -1032,23 +1038,39 @@ export default function AdminPortal({
   // ============================================================
   // AUTHENTICATED ADMIN WORKSPACE
   // ============================================================
+  // Build oldest -> newest full 7-day or 30-day trend series; teal bar = solved
   const trendData = (() => {
+    const days = trendRange === '7D' ? 7 : 30;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
     const buckets = new Map();
-    calls.forEach((c) => {
-      const label = String(c.timestamp || 'Today').split(',')[0].trim() || 'Today';
-      const cur = buckets.get(label) || { label, calls: 0, resolved: 0 };
-      cur.calls += 1;
-      if (c.resolution_status === 'RESOLVED') cur.resolved += 1;
-      buckets.set(label, cur);
+    const series = [];
+    for (let i = days - 1; i >= 0; i -= 1) {
+      const d = new Date(today);
+      d.setDate(today.getDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const entry = { iso, label, calls: 0, solved: 0 };
+      buckets.set(iso, entry);
+      series.push(entry);
+    }
+    dashCalls.forEach((c) => {
+      const rawDate = c.created_at || c.timestamp || '';
+      const parsed = rawDate ? new Date(rawDate) : null;
+      const iso = parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString().slice(0, 10) : '';
+      const b = buckets.get(iso);
+      if (!b) return;
+      b.calls += 1;
+      const st = String(c.resolution_status || c.status || '').toLowerCase();
+      if (st === 'solved' || st === 'resolved') b.solved += 1;
     });
-    const list = Array.from(buckets.values());
-    return trendRange === '7D' ? list.slice(-7) : list.slice(-30);
+    return series;
   })();
   const maxCalls = Math.max(1, ...trendData.map((d) => d.calls));
   const intentBreakdown = (() => {
-    if (!calls.length) return [];
+    if (!dashCalls.length) return [];
     const counts = new Map();
-    calls.forEach((c) => {
+    dashCalls.forEach((c) => {
       const k = c.customer_intent || 'GENERAL_INQUIRY';
       counts.set(k, (counts.get(k) || 0) + 1);
     });
@@ -1056,9 +1078,11 @@ export default function AdminPortal({
     return Array.from(counts.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, 4)
-      .map(([label, count], idx) => ({ label, pct: Math.round((count / calls.length) * 100), color: colors[idx % colors.length] }));
+      .map(([label, count], idx) => ({ label, pct: Math.round((count / dashCalls.length) * 100), color: colors[idx % colors.length] }));
   })();
-  const followUpCalls = calls.filter((c) => c.handed_off_to_human || c.resolution_status !== 'RESOLVED');
+  const followUpCalls = dashCalls.filter((c) =>
+    ['unresolved', 'unverified', 'incomplete'].includes(String(c.resolution_status || c.status || '').toLowerCase())
+  );
   const navItems = [
     { id: 'dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
     { id: 'voice-manager', label: 'AI Voice Manager', icon: SlidersHorizontal },
@@ -1080,7 +1104,7 @@ export default function AdminPortal({
       <div className="relative z-10 flex min-h-screen p-3 gap-3">
         {mobileSidebarOpen && <div onClick={() => setMobileSidebarOpen(false)} className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden" />}
 
-        <aside className={`fixed lg:static inset-y-3 left-3 z-50 w-[260px] shrink-0 aura-brushed-metal border border-white/[0.08] rounded-2xl p-4 flex flex-col justify-between transition-transform duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
+        <aside className={`fixed lg:sticky lg:top-3 lg:h-[calc(100vh-1.5rem)] lg:self-start inset-y-3 left-3 z-50 w-[260px] shrink-0 aura-brushed-metal border border-white/[0.08] rounded-2xl p-4 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
           <div>
             <div className="flex items-center justify-between px-1 pb-5 mb-4 border-b border-white/[0.08]">
               <AriaLogo size={26} showBadge />
@@ -1315,13 +1339,15 @@ export default function AdminPortal({
                       {trendData.map((d, i) => {
                         const slot = 520 / trendData.length;
                         const cx = 20 + slot * i + slot / 2;
+                        const barW = trendRange === '30D' ? Math.max(3, slot * 0.34) : 14;
                         const h1 = (d.calls / maxCalls) * 128;
-                        const h2 = (d.resolved / maxCalls) * 128;
+                        const h2 = (d.solved / maxCalls) * 128;
+                        const showLbl = trendRange === '7D' || i % 5 === 0 || i === trendData.length - 1;
                         return (
-                          <g key={d.label} onMouseEnter={() => setHoveredBar(d)} onMouseLeave={() => setHoveredBar(null)} className="cursor-pointer">
-                            <rect x={cx - 16} y={160 - h1} width="14" height={h1} rx="4" fill="#9333EA" opacity={hoveredBar?.label === d.label ? 1 : 0.85} />
-                            <rect x={cx + 2} y={160 - h2} width="14" height={h2} rx="4" fill="#5EEAD4" opacity={hoveredBar?.label === d.label ? 1 : 0.85} />
-                            <text x={cx} y="180" textAnchor="middle" fill="#9CA3AF" fontSize="11">{d.label}</text>
+                          <g key={d.iso} onMouseEnter={() => setHoveredBar(d)} onMouseLeave={() => setHoveredBar(null)} className="cursor-pointer">
+                            <rect x={cx - barW - 1} y={160 - h1} width={barW} height={h1} rx="3" fill="#9333EA" opacity={hoveredBar?.iso === d.iso ? 1 : 0.85} />
+                            <rect x={cx + 1} y={160 - h2} width={barW} height={h2} rx="3" fill="#5EEAD4" opacity={hoveredBar?.iso === d.iso ? 1 : 0.85} />
+                            {showLbl && <text x={cx} y="180" textAnchor="middle" fill="#9CA3AF" fontSize={trendRange === '30D' ? '9' : '10.5'}>{d.label}</text>}
                           </g>
                         );
                       })}
@@ -1329,7 +1355,7 @@ export default function AdminPortal({
                     )}
                     {hoveredBar && (
                       <div className="absolute top-0 right-0 aria-glass-strong rounded-lg px-2.5 py-1.5 text-[11px] tabular-nums">
-                        <strong className="text-white">{hoveredBar.label}:</strong> <span className="text-purple-300">{hoveredBar.calls} calls</span> · <span className="text-teal-300">{hoveredBar.resolved} resolved</span>
+                        <strong className="text-white">{hoveredBar.label}:</strong> <span className="text-purple-300">{hoveredBar.calls} calls</span> · <span className="text-teal-300">{hoveredBar.solved} solved</span>
                       </div>
                     )}
                   </div>
@@ -1342,12 +1368,12 @@ export default function AdminPortal({
                       <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12" />
                       <circle cx="50" cy="50" r="38" fill="none" stroke="#34D399" strokeWidth="12" strokeDasharray={`${(sentimentStats.posPct / 100) * 239} 239`} />
                       <circle cx="50" cy="50" r="38" fill="none" stroke="#818CF8" strokeWidth="12" strokeDasharray={`${(sentimentStats.neuPct / 100) * 239} 239`} strokeDashoffset={-((sentimentStats.posPct / 100) * 239)} />
-                      <circle cx="50" cy="50" r="38" fill="none" stroke="#FBBF24" strokeWidth="12" strokeDasharray={`${(sentimentStats.revPct / 100) * 239} 239`} strokeDashoffset={-(((sentimentStats.posPct + sentimentStats.neuPct) / 100) * 239)} />
+                      <circle cx="50" cy="50" r="38" fill="none" stroke="#F87171" strokeWidth="12" strokeDasharray={`${(sentimentStats.negPct / 100) * 239} 239`} strokeDashoffset={-(((sentimentStats.posPct + sentimentStats.neuPct) / 100) * 239)} />
                     </svg>
                     <div className="space-y-1.5 text-[12px] flex-1">
                       <div className="flex justify-between"><span className="text-emerald-300">● Positive</span><span className="text-white tabular-nums">{sentimentStats.posPct}%</span></div>
                       <div className="flex justify-between"><span className="text-indigo-300">● Neutral</span><span className="text-white tabular-nums">{sentimentStats.neuPct}%</span></div>
-                      <div className="flex justify-between"><span className="text-amber-300">● Review</span><span className="text-white tabular-nums">{sentimentStats.revPct}%</span></div>
+                      <div className="flex justify-between"><span className="text-rose-400">● Negative</span><span className="text-white tabular-nums">{sentimentStats.negPct}%</span></div>
                     </div>
                   </div>
                   <div className="space-y-2 text-[11.5px]">
@@ -1384,8 +1410,10 @@ export default function AdminPortal({
                     <button type="button" onClick={() => changePage('calls')} className="text-[12px] text-[#C084FC] hover:underline cursor-pointer">View All →</button>
                   </div>
                   <div className="space-y-2">
-                    {calls.slice(0, 4).map((c) => {
+                    {dashCalls.slice(0, 4).map((c) => {
                       const key = getCid(c);
+                      const isNeg = ['NEGATIVE', 'REVIEW', 'NEEDS REVIEW'].includes(String(c.customer_sentiment || c.sentiment || '').toUpperCase());
+                      const isPos = String(c.customer_sentiment || c.sentiment || '').toUpperCase() === 'POSITIVE';
                       return (
                       <button key={key} type="button" onClick={() => { setSelectedCallId(key); changePage('calls'); }} className="w-full text-left p-3 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.07] flex flex-wrap items-center justify-between gap-3 cursor-pointer">
                         <div className="flex items-center gap-3">
@@ -1396,8 +1424,8 @@ export default function AdminPortal({
                             <div className="text-[11px] text-[#9CA3AF] tabular-nums">{c.callCode || key} · {formatSec(c.durationSec)} · {c.timestamp}</div>
                           </div>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${c.sentiment === 'Positive' ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : (c.sentiment === 'Review' || c.sentiment === 'Needs Review') ? 'bg-amber-500/15 border-amber-400/35 text-amber-300' : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200'}`}>
-                          {c.sentiment === 'Review' ? 'Needs Review' : (c.sentiment || 'Neutral')}
+                        <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${isPos ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : isNeg ? 'bg-rose-500/15 border-rose-400/35 text-rose-400' : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200'}`}>
+                          {isPos ? 'Positive' : isNeg ? 'Negative' : 'Neutral'}
                         </span>
                       </button>
                       );
@@ -1410,7 +1438,16 @@ export default function AdminPortal({
                     <button type="button" onClick={() => setActivePage('orders')} className="text-[12px] text-[#5EEAD4] hover:underline cursor-pointer">Manage →</button>
                   </div>
                   <div className="space-y-2">
-                    {orders.slice(0, 4).map((o) => (
+                    {[...(Array.isArray(dashData?.orders) ? dashData.orders : orders)]
+                      .sort((a, b) => {
+                        const dt = String(b.created_at || '').localeCompare(String(a.created_at || ''));
+                        if (dt !== 0) return dt;
+                        const na = Number((String(a.order_id || '').match(/(\d+)/) || [])[1]) || 0;
+                        const nb = Number((String(b.order_id || '').match(/(\d+)/) || [])[1]) || 0;
+                        return nb - na;
+                      })
+                      .slice(0, 4)
+                      .map((o) => (
                       <div key={o.order_id} className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-[13px] font-semibold text-white tabular-nums">{o.order_id} · {o.customer_name}</div>
