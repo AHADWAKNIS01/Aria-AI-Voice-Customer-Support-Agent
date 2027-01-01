@@ -137,7 +137,7 @@ const AvatarCircle = ({ name, type }) => {
   );
 };
 
-export default function CallHistoryView({ user = null, calls, selectedCallId = null, onOpenCall, onOpenLive }) {
+export default function CallHistoryView({ user = null, calls, selectedCallId = null, aiConfig = null, onOpenCall, onOpenLive }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState('All');
   const [selectedId, setSelectedId] = useState(selectedCallId || getCid(calls[0]) || null);
@@ -365,9 +365,9 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: playableText,
-          speaker: 'simran_en_customer',
-          speed: 1.0,
-          language: selectedCall?.language || 'en-IN'
+          speaker: aiConfig?.voiceId || aiConfig?.voice || 'simran_en_customer',
+          speed: Math.max(0.7, Math.min(1.3, Number(aiConfig?.speed) || 1.0)),
+          language: selectedCall?.language || aiConfig?.language || 'en-IN'
         })
       });
       if (!res.ok) throw new Error(`TTS ${res.status}`);

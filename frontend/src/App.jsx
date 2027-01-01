@@ -49,6 +49,60 @@ const NAV_ITEMS = [
   { id: 'Call History', label: 'Call History', icon: History, path: '/user/history' }
 ];
 
+const mergeApiSettings = (prev, data) => {
+  const voice = data.voice ?? data.voice_id ?? data.voiceId ?? prev.voiceId ?? prev.voice;
+  const speed = data.speed != null ? Number(data.speed) : prev.speed;
+  const tone = data.tone ?? prev.tone;
+  const language = data.language ?? prev.language;
+  const autoDetect = data.auto_detect_lang ?? data.autoDetectLang ?? (language === 'Auto-detect');
+  const replyLength = data.reply_length ?? data.replyLength ?? prev.replyLength;
+  const customInstructions = data.custom_instructions ?? data.customInstructions ?? prev.customInstructions ?? '';
+  const maxWords = data.max_words != null ? Number(data.max_words) : prev.maxWords;
+  const requireVerification = data.require_verification ?? data.requireVerification ?? prev.requireVerification;
+  const confirmCancel = data.confirm_cancel ?? data.confirmCancel ?? prev.confirmCancel;
+  const readOrderIdsSlowly = data.read_order_ids_slowly ?? data.readOrderIdsSlowly ?? prev.readOrderIdsSlowly;
+  const autoEscalateFrustrated = data.auto_escalate_frustrated ?? data.autoEscalateFrustrated ?? prev.autoEscalateFrustrated;
+  const escalationThreshold = data.escalation_threshold != null ? Number(data.escalation_threshold) : prev.escalationThreshold;
+  const greetingScript = data.greeting_script ?? data.greetingScript ?? prev.greetingScript;
+  const verificationScript = data.verification_script ?? data.verificationScript ?? prev.verificationScript;
+  const cancelScript = data.cancel_script ?? data.cancelScript ?? prev.cancelScript;
+  const closingScript = data.closing_script ?? data.closingScript ?? prev.closingScript;
+  return {
+    ...prev,
+    voice,
+    voiceId: voice,
+    speed,
+    tone,
+    language,
+    auto_detect_lang: Boolean(autoDetect),
+    autoDetectLang: Boolean(autoDetect),
+    reply_length: replyLength,
+    replyLength,
+    custom_instructions: customInstructions,
+    customInstructions,
+    max_words: maxWords,
+    maxWords,
+    require_verification: requireVerification,
+    requireVerification,
+    confirm_cancel: confirmCancel,
+    confirmCancel,
+    read_order_ids_slowly: readOrderIdsSlowly,
+    readOrderIdsSlowly,
+    auto_escalate_frustrated: autoEscalateFrustrated,
+    autoEscalateFrustrated,
+    escalation_threshold: escalationThreshold,
+    escalationThreshold,
+    greeting_script: greetingScript,
+    greetingScript,
+    verification_script: verificationScript,
+    verificationScript,
+    cancel_script: cancelScript,
+    cancelScript,
+    closing_script: closingScript,
+    closingScript
+  };
+};
+
 const ADMIN_TAB_TO_PATH = {
   dashboard: '/admin/dashboard',
   'voice-manager': '/admin/controls',
@@ -203,25 +257,7 @@ export default function App() {
         if (cfgRes.ok) {
           const data = await cfgRes.json();
           if (isCurrent() && data && typeof data === 'object') {
-            setAiConfig((prev) => ({
-              ...prev,
-              speed: data.speed != null ? Number(data.speed) : prev.speed,
-              tone: data.tone ?? prev.tone,
-              voiceId: data.voice ?? data.voiceId ?? prev.voiceId,
-              language: data.language ?? prev.language,
-              replyLength: data.reply_length ?? data.replyLength ?? prev.replyLength,
-              customInstructions: data.custom_instructions ?? data.customInstructions ?? prev.customInstructions,
-              maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords,
-              requireVerification: data.require_verification ?? prev.requireVerification,
-              confirmCancel: data.confirm_cancel ?? prev.confirmCancel,
-              readOrderIdsSlowly: data.read_order_ids_slowly ?? prev.readOrderIdsSlowly,
-              autoEscalateFrustrated: data.auto_escalate_frustrated ?? prev.autoEscalateFrustrated,
-              escalationThreshold: data.escalation_threshold != null ? Number(data.escalation_threshold) : prev.escalationThreshold,
-              greetingScript: data.greeting_script ?? prev.greetingScript,
-              verificationScript: data.verification_script ?? prev.verificationScript,
-              cancelScript: data.cancel_script ?? prev.cancelScript,
-              closingScript: data.closing_script ?? prev.closingScript
-            }));
+            setAiConfig((prev) => mergeApiSettings(prev, data));
           }
         }
       } catch {
@@ -271,17 +307,7 @@ export default function App() {
           if (res.ok) {
             const data = await res.json();
             if (data && typeof data === 'object') {
-              setAiConfig((prev) => ({
-                ...prev,
-                speed: data.speed != null ? Number(data.speed) : prev.speed,
-                tone: data.tone ?? prev.tone,
-                voiceId: data.voice ?? data.voiceId ?? prev.voiceId,
-                language: data.language ?? prev.language,
-                autoDetectLang: data.auto_detect_lang ?? data.autoDetectLang ?? (data.language === 'Auto-detect'),
-                replyLength: data.reply_length ?? data.replyLength ?? prev.replyLength,
-                customInstructions: data.custom_instructions ?? data.customInstructions ?? prev.customInstructions,
-                maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords
-              }));
+              setAiConfig((prev) => mergeApiSettings(prev, data));
             }
           }
         }
@@ -454,11 +480,6 @@ export default function App() {
       guest_session_id: user?.id ? null : (record.guest_session_id || getGuestSessionId())
     };
     setCalls((prev) => [enriched, ...prev.filter((c) => (c.call_id || c.id) !== key)]);
-    if (supabase && user?.id) {
-      await supabase.from('calls').upsert(callToRow(enriched, user.id), { onConflict: 'call_id' }).then(({ error }) => {
-        if (error) showToast(`DB save failed: ${error.message}`);
-      });
-    }
     showToast('Call saved to Call History', 'View →', () => {
       setToast(null);
       handleOpenCall(key);
@@ -502,9 +523,6 @@ export default function App() {
         })
       });
     } catch {}
-    if (supabase && isAdminUser(user)) {
-      await supabase.from('ai_config').update(aiConfigToRow(resolved)).eq('id', 1);
-    }
   };
 
   const openAdmin = (path = '/admin/dashboard') => {
@@ -904,6 +922,7 @@ export default function App() {
                 user={user}
                 calls={calls}
                 selectedCallId={selectedCallId}
+                aiConfig={aiConfig}
                 onOpenCall={handleOpenCall}
                 onOpenLive={() => navigate('/user/voice')}
               />

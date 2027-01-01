@@ -81,20 +81,21 @@ const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 const mapVoiceSettings = (cfg) => ({
   speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
   tone: cfg?.tone || 'Friendly',
-  voice: cfg?.voice || cfg?.voiceId || 'simran_en_customer',
-  language: cfg?.language || 'Auto-detect',
-  reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
-  custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? '',
-  max_words: Number(cfg?.max_words ?? cfg?.maxWords) || 35,
-  require_verification: cfg?.require_verification ?? cfg?.requireVerification ?? true,
-  confirm_cancel: cfg?.confirm_cancel ?? cfg?.confirmCancel ?? true,
-  read_order_ids_slowly: cfg?.read_order_ids_slowly ?? cfg?.readOrderIdsSlowly ?? true,
-  auto_escalate_frustrated: cfg?.auto_escalate_frustrated ?? cfg?.autoEscalateFrustrated ?? true,
-  escalation_threshold: Number(cfg?.escalation_threshold ?? cfg?.escalationThreshold) || 72,
-  greeting_script: cfg?.greeting_script ?? cfg?.greetingScript ?? '',
-  verification_script: cfg?.verification_script ?? cfg?.verificationScript ?? '',
-  cancel_script: cfg?.cancel_script ?? cfg?.cancelScript ?? '',
-  closing_script: cfg?.closing_script ?? cfg?.closingScript ?? ''
+  voice: cfg?.voiceId || cfg?.voice || 'simran_en_customer',
+  auto_detect_lang: Boolean(cfg?.autoDetectLang ?? cfg?.auto_detect_lang ?? cfg?.language === 'Auto-detect'),
+  language: (cfg?.autoDetectLang ?? cfg?.auto_detect_lang) ? 'Auto-detect' : (cfg?.language || 'Auto-detect'),
+  reply_length: cfg?.replyLength || cfg?.reply_length || 'Short',
+  custom_instructions: cfg?.customInstructions ?? cfg?.custom_instructions ?? '',
+  max_words: Number(cfg?.maxWords ?? cfg?.max_words) || 35,
+  require_verification: cfg?.requireVerification ?? cfg?.require_verification ?? true,
+  confirm_cancel: cfg?.confirmCancel ?? cfg?.confirm_cancel ?? true,
+  read_order_ids_slowly: cfg?.readOrderIdsSlowly ?? cfg?.read_order_ids_slowly ?? true,
+  auto_escalate_frustrated: cfg?.autoEscalateFrustrated ?? cfg?.auto_escalate_frustrated ?? true,
+  escalation_threshold: Number(cfg?.escalationThreshold ?? cfg?.escalation_threshold) || 72,
+  greeting_script: cfg?.greetingScript ?? cfg?.greeting_script ?? '',
+  verification_script: cfg?.verificationScript ?? cfg?.verification_script ?? '',
+  cancel_script: cfg?.cancelScript ?? cfg?.cancel_script ?? '',
+  closing_script: cfg?.closingScript ?? cfg?.closing_script ?? ''
 });
 
 const inferIntent = (tools, textAll) => {
