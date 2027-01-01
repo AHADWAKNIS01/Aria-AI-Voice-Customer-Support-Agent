@@ -81,6 +81,163 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-MYCZ658K-C040",
+      "customer_name": "Priya Sharma",
+      "guest_session_id": null,
+      "customer_intent": "ORDER_STATUS",
+      "order_id": "ORD-101",
+      "customer_verified": true,
+      "resolution_status": "HANDED_OFF",
+      "tools_used": [
+        "get_order_details"
+      ],
+      "handed_off_to_human": true,
+      "language": "en-IN",
+      "customer_sentiment": "NEGATIVE",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Manual escalation triggered from Voice Assistant controls.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYCZ658K-C040.webm",
+      "duration_sec": 67,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:20",
+          "speaker": "Customer",
+          "text": "Could you please tell me my order ID is one zero one and phone number is four three two one when it will be delivered?",
+          "latency": null
+        },
+        {
+          "time": "00:20",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:20",
+          "speaker": "AI",
+          "text": "Your order O-R-D 1-0-1 is currently Out for Delivery and should arrive by 6 PM today. Would you like any further assistance?",
+          "latency": {
+            "stt_ms": 292,
+            "llm_ms": 1159,
+            "tts_ms": 1463,
+            "total_ms": 3782
+          }
+        },
+        {
+          "time": "00:36",
+          "speaker": "Customer",
+          "text": "No.",
+          "latency": null
+        },
+        {
+          "time": "00:36",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:36",
+          "speaker": "AI",
+          "text": "Your order O-R-D 1-0-1 is out for delivery and should arrive by 6 PM today. Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.",
+          "latency": {
+            "stt_ms": 111,
+            "llm_ms": 2057,
+            "tts_ms": 1534,
+            "total_ms": 4336
+          }
+        },
+        {
+          "time": "00:55",
+          "speaker": "Customer",
+          "text": "Okay.",
+          "latency": null
+        },
+        {
+          "time": "00:55",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:55",
+          "speaker": "AI",
+          "text": "Your order O-R-D 1-0-1 is out for delivery and should arrive by 6 PM today. Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.",
+          "latency": {
+            "stt_ms": 118,
+            "llm_ms": 962,
+            "tts_ms": 1395,
+            "total_ms": 3524
+          }
+        },
+        {
+          "time": "01:06",
+          "speaker": "AI",
+          "text": "Connecting you to a human specialist now with your call details.",
+          "latency": null
+        }
+      ],
+      "action_items": [
+        {
+          "id": "CALL-MYCZ658K-C040-1",
+          "text": "Follow up: Customer requested human agent",
+          "done": false
+        }
+      ],
+      "user_id": "15f45b75-ffa3-46ea-939a-ad911e117687",
+      "user_email": "ahadwaknis1@gmail.com",
+      "name": "Priya Sharma",
+      "created_at": "2027-01-01T12:35:45.870944+00:00"
+    },
+    {
+      "call_id": "CALL-MYCYXKPZ-61D8",
+      "customer_name": "ahad",
+      "guest_session_id": null,
+      "customer_intent": "GENERAL_INQUIRY",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "RESOLVED",
+      "tools_used": [],
+      "handed_off_to_human": false,
+      "language": "en-IN",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Call ended (Ended by User). Intent: GENERAL_INQUIRY.",
+      "audio_url": null,
+      "duration_sec": 3,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:03",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "action_items": [],
+      "user_id": "15f45b75-ffa3-46ea-939a-ad911e117687",
+      "user_email": "ahadwaknis1@gmail.com",
+      "name": "ahad",
+      "created_at": "2027-01-01T12:28:01.445874+00:00"
+    },
+    {
       "call_id": "CALL-MYBTYWLY-415A",
       "customer_name": "ahad",
       "guest_session_id": null,

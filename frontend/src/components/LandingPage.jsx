@@ -375,7 +375,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((p) => {
             const sIdx = sizes[p.id] || 0;
             const sz = p.sizes[sIdx] || p.sizes[0];
@@ -478,7 +478,7 @@ export default function LandingPage({ user, orders = INITIAL_ORDERS, onOrderCrea
             <div className="mt-4 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-200 text-[12.5px]"><CheckCircle2 className="w-4 h-4" />Subscribed! Check your inbox.</div>
           ) : (
             <form onSubmit={(e) => { e.preventDefault(); if (email.includes('@')) { setSubscribed(true); onNotify?.('Subscribed to Aura Skincare!'); } }} className="mt-4 flex flex-col sm:flex-row gap-2 max-w-md mx-auto">
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className="flex-1 h-10 px-4 rounded-full bg-[#101217] border border-white/[0.08] text-[13px] text-white placeholder-[#6B7280] focus:outline-none focus:border-purple-500/50" />
+              <input id="newsletter-email" name="newsletter-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className="flex-1 h-10 px-4 rounded-full bg-[#101217] border border-white/[0.08] text-[13px] text-white placeholder-[#6B7280] focus:outline-none focus:border-purple-500/50" />
               <button type="submit" className="px-5 h-10 rounded-full bg-purple-600 hover:bg-purple-500 text-white text-[13px] font-semibold cursor-pointer">Subscribe</button>
             </form>
           )}

@@ -332,22 +332,32 @@ export default function VoiceAssistantView({
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcript]);
 
-  // Sync live orders from backend (scoped to logged-in user or guest session)
-  const refreshOrders = useCallback(async () => {
+  // Sync live orders from backend once on mount (stable ref + in-flight guard prevents loops)
+  const setOrdersRef = useRef(setOrders);
+  setOrdersRef.current = setOrders;
+  const ordersInFlightRef = useRef(false);
+
+  const refreshOrders = useCallback(async (signal) => {
+    if (ordersInFlightRef.current) return;
+    ordersInFlightRef.current = true;
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/orders`, { headers });
+      const res = await fetch(`${API_BASE}/api/orders`, { headers, signal });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length) setOrders(data);
+        if (Array.isArray(data) && data.length) setOrdersRef.current?.(data);
       }
     } catch {
-      // Backend might be starting; keep existing UI orders
+      // Backend might be starting or request aborted; keep existing UI orders
+    } finally {
+      ordersInFlightRef.current = false;
     }
-  }, [setOrders]);
+  }, []);
 
   useEffect(() => {
-    refreshOrders();
+    const controller = new AbortController();
+    refreshOrders(controller.signal);
+    return () => controller.abort();
   }, [refreshOrders]);
 
   useEffect(() => {

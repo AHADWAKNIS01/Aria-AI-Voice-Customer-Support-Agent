@@ -47,7 +47,7 @@ const useCooldown = (initial = 0) => {
 
 const REMEMBER_EMAIL_KEY = 'aria_remember_email';
 
-const FloatingInput = ({ id, label, type = 'text', value, onChange, icon: Icon, rightSlot, valid }) => {
+const FloatingInput = ({ id, label, type = 'text', value, onChange, icon: Icon, rightSlot, valid, autoComplete }) => {
   const [focused, setFocused] = useState(false);
   const lifted = focused || value.length > 0;
 
@@ -62,7 +62,9 @@ const FloatingInput = ({ id, label, type = 'text', value, onChange, icon: Icon, 
       {Icon && <Icon className={`w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 ${focused ? 'text-[#C084FC]' : 'text-[#6B7280]'}`} />}
       <input
         id={id}
+        name={id}
         type={type}
+        autoComplete={autoComplete}
         value={value}
         onChange={onChange}
         onFocus={() => setFocused(true)}
@@ -348,6 +350,7 @@ export function LoginPage({ onBack, onGoSignup, onGoAdmin, onSuccess, onNotify, 
                 <FloatingInput
                   id="li-pwd"
                   label="Password"
+                  autoComplete="current-password"
                   type={showPwd ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

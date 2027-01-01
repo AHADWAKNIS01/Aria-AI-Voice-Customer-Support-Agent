@@ -427,6 +427,8 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              id="call-history-search"
+              name="call-history-search"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

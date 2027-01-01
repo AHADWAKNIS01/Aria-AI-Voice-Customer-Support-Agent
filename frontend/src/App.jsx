@@ -100,6 +100,7 @@ const mergeOrdersWithSeed = (rows) => {
 
 export default function App() {
   const loadSeqRef = useRef(0);
+  const lastFetchKeyRef = useRef('');
   const [orders, setOrders] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(ORDERS_KEY) || 'null');
@@ -171,8 +172,12 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Refetch orders, calls & settings whenever auth user or admin scope changes
+  // Refetch orders, calls & settings whenever auth user or admin scope changes (deduped per scope)
   useEffect(() => {
+    const adminScope = route === 'admin' && isAdminUser(user) ? '?scope=admin' : '';
+    const fetchKey = `${user?.id ?? 'guest'}:${adminScope || 'user'}`;
+    if (lastFetchKeyRef.current === fetchKey) return undefined;
+    lastFetchKeyRef.current = fetchKey;
     const seq = ++loadSeqRef.current;
     let active = true;
     const isCurrent = () => active && seq === loadSeqRef.current;
@@ -180,7 +185,6 @@ export default function App() {
       try {
         const authHeaders = await getAuthHeaders();
         if (!isCurrent()) return;
-        const adminScope = route === 'admin' && isAdminUser(user) ? '?scope=admin' : '';
         const [ordRes, callRes, cfgRes] = await Promise.all([
           fetch(`${API_BASE}/api/orders${adminScope}`, { headers: authHeaders }),
           fetch(`${API_BASE}/api/calls${adminScope}`, { headers: authHeaders }),
@@ -228,13 +232,10 @@ export default function App() {
     return () => { active = false; };
   }, [user?.id, route]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load Supabase session + profile on mount and auth changes
+  // Load Supabase session + profile on mount and auth changes (settings come from Render /api/settings)
   const loadSupabaseData = async (authUser) => {
-    if (!supabase) return;
+    if (!supabase || !authUser) return;
     try {
-      const { data: cfg } = await supabase.from('ai_config').select('*').eq('id', 1).maybeSingle();
-      if (cfg) setAiConfig((prev) => ({ ...prev, ...rowToAiConfig(cfg) }));
-      if (!authUser) return;
       const { data: profile } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
       const nextUser = {
         id: authUser.id,
@@ -364,9 +365,9 @@ export default function App() {
     });
   };
 
-  const handleSetOrders = (updater) => {
+  const handleSetOrders = useCallback((updater) => {
     setOrders((prev) => (typeof updater === 'function' ? updater(prev) : updater));
-  };
+  }, []);
 
   const handleConfigChange = async (nextCfg, { skipPersist = false } = {}) => {
     const resolved = typeof nextCfg === 'function' ? nextCfg(aiConfig) : nextCfg;

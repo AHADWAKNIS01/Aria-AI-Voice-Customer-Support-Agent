@@ -22,13 +22,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 6 * * *'
     runs-on: ubuntu-latest
     steps:
-      - name: Query Supabase ai_config
+      - name: Ping Render /api/settings (queries Supabase ai_config via service role)
         env:
-          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          RENDER_URL: ${{ vars.RENDER_URL }}
         run: |
-          test -n "$SUPABASE_URL" || { echo "::error::Missing required variable: SUPABASE_URL"; exit 1; }
-          test -n "$SUPABASE_PUBLISHABLE_KEY" || { echo "::error::Missing required variable: VITE_SUPABASE_PUBLISHABLE_KEY"; exit 1; }
-          curl -fsS --max-time 30 \
-            -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
-            "${SUPABASE_URL%/}/rest/v1/ai_config?select=id&limit=1"
+          test -n "$RENDER_URL" || { echo "::error::Missing required variable: RENDER_URL"; exit 1; }
+          curl -fsS --max-time 60 "${RENDER_URL%/}/api/settings"
