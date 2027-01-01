@@ -651,20 +651,31 @@ async def _require_admin(request: Request) -> None:
 @app.post("/api/orders")
 async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, Any]:
     oid = str(order.get("order_id", "")).strip().upper()
-    if oid and store.get_order(oid):
+    existing = store.get_order(oid) if oid else None
+    incoming = {k: v for k, v in order.items() if k not in ("user_id", "user_email", "guest_session_id")}
+    if existing:
         await _require_admin(request)
-    payload = {k: v for k, v in order.items() if k not in ("user_id", "user_email")}
-    user = await _get_verified_user(request)
-    if user:
-        payload["user_id"] = user["id"]
-        payload["user_email"] = user["email"]
-        payload["guest_session_id"] = None
-        if not payload.get("customer_name") or payload.get("customer_name") == "Guest Customer":
-            payload["customer_name"] = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
+        payload = {**existing, **{k: v for k, v in incoming.items() if v is not None}}
+        payload["order_id"] = oid
+        payload["user_id"] = existing.get("user_id")
+        payload["user_email"] = existing.get("user_email")
+        payload["guest_session_id"] = existing.get("guest_session_id")
+        payload["cancel_eligible"] = payload.get("status") == "Processing"
     else:
-        payload["user_id"] = None
-        payload["user_email"] = None
-        payload["guest_session_id"] = _extract_guest_session(request, order.get("guest_session_id"))
+        payload = incoming
+        if oid:
+            payload["order_id"] = oid
+        user = await _get_verified_user(request)
+        if user:
+            payload["user_id"] = user["id"]
+            payload["user_email"] = user["email"]
+            payload["guest_session_id"] = None
+            if not payload.get("customer_name") or payload.get("customer_name") == "Guest Customer":
+                payload["customer_name"] = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
+        else:
+            payload["user_id"] = None
+            payload["user_email"] = None
+            payload["guest_session_id"] = _extract_guest_session(request, order.get("guest_session_id"))
     try:
         saved_order = store.upsert_order(payload)
         await _hub.broadcast("orders")

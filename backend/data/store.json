@@ -81,6 +81,233 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-MYD2VDZJ-A6E8",
+      "customer_name": "Priya Sharma",
+      "guest_session_id": null,
+      "customer_intent": "ORDER_STATUS",
+      "order_id": "ORD-101",
+      "customer_verified": true,
+      "resolution_status": "RESOLVED",
+      "tools_used": [
+        "get_order_details"
+      ],
+      "handed_off_to_human": false,
+      "language": "Auto-detect",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Verified Priya Sharma (ORD-101). Status: Out for Delivery.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYD2VDZJ-A6E8.webm",
+      "duration_sec": 28,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:06",
+          "speaker": "Customer",
+          "text": "101",
+          "latency": null
+        },
+        {
+          "time": "00:06",
+          "speaker": "AI",
+          "text": "Please share your order ID and the last four digits of your registered phone number.",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 473,
+            "tts_ms": 618,
+            "total_ms": 1391
+          }
+        },
+        {
+          "time": "00:12",
+          "speaker": "Customer",
+          "text": "101",
+          "latency": null
+        },
+        {
+          "time": "00:12",
+          "speaker": "AI",
+          "text": "Kindly provide the last four digits of the phone number linked to order 101.Please share the last four digits of your registered phone number for order 101.I’m here whenever you’re ready with the phone digits.......",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 416,
+            "tts_ms": 1517,
+            "total_ms": 2432
+          }
+        },
+        {
+          "time": "00:22",
+          "speaker": "Customer",
+          "text": "4321",
+          "latency": null
+        },
+        {
+          "time": "00:22",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:22",
+          "speaker": "AI",
+          "text": "Your order ORD-101 is currently Out for Delivery and cannot be cancelled. If you wish, you may refuse the package upon arrival. Would you like assistance with anything else?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 816,
+            "tts_ms": 1540,
+            "total_ms": 2690
+          }
+        },
+        {
+          "time": "00:28",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "action_items": [],
+      "user_id": "1e9232c8-839c-4095-bc03-c7abad1f9143",
+      "user_email": "ahadwaknis666@gmail.com",
+      "name": "Priya Sharma",
+      "created_at": "2027-01-01T14:18:42.585852+00:00"
+    },
+    {
+      "call_id": "CALL-MYD2OYSR-35BC",
+      "customer_name": "ahadwaknis666",
+      "guest_session_id": null,
+      "customer_intent": "GENERAL_INQUIRY",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "RESOLVED",
+      "tools_used": [],
+      "handed_off_to_human": false,
+      "language": "en-IN",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Call ended (Ended by User). Intent: GENERAL_INQUIRY.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYD2OYSR-35BC.webm",
+      "duration_sec": 1,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:01",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "action_items": [],
+      "user_id": "1e9232c8-839c-4095-bc03-c7abad1f9143",
+      "user_email": "ahadwaknis666@gmail.com",
+      "name": "ahadwaknis666",
+      "created_at": "2027-01-01T14:13:15.805147+00:00"
+    },
+    {
+      "call_id": "CALL-MYD2NGGW-7B14",
+      "customer_name": "Priya Sharma",
+      "guest_session_id": null,
+      "customer_intent": "ORDER_STATUS",
+      "order_id": "ORD-101",
+      "customer_verified": true,
+      "resolution_status": "HANDED_OFF",
+      "tools_used": [
+        "get_order_details"
+      ],
+      "handed_off_to_human": true,
+      "language": "en-IN",
+      "customer_sentiment": "NEGATIVE",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Manual escalation triggered from Voice Assistant controls.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYD2NGGW-7B14.webm",
+      "duration_sec": 53,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:19",
+          "speaker": "Customer",
+          "text": "ORD-101.",
+          "latency": null
+        },
+        {
+          "time": "00:19",
+          "speaker": "AI",
+          "text": "Please share your order ID and the last four digits of your registered phone number.",
+          "latency": {
+            "stt_ms": 181,
+            "llm_ms": 456,
+            "tts_ms": 591,
+            "total_ms": 1800
+          }
+        },
+        {
+          "time": "00:45",
+          "speaker": "Customer",
+          "text": "ORD-101••••4321",
+          "latency": null
+        },
+        {
+          "time": "00:45",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:45",
+          "speaker": "AI",
+          "text": "Your order ORD-101 is currently Out for Delivery and cannot be cancelled. If you wish, you may refuse the package at your door. Would you like assistance with anything else?",
+          "latency": {
+            "stt_ms": 0,
+            "llm_ms": 1930,
+            "tts_ms": 1278,
+            "total_ms": 4412
+          }
+        },
+        {
+          "time": "00:52",
+          "speaker": "AI",
+          "text": "Connecting you to a human specialist now with your call details.",
+          "latency": null
+        }
+      ],
+      "action_items": [
+        {
+          "id": "CALL-MYD2NGGW-7B14-1",
+          "text": "Follow up: Customer requested human agent",
+          "done": false
+        }
+      ],
+      "user_id": "1e9232c8-839c-4095-bc03-c7abad1f9143",
+      "user_email": "ahadwaknis666@gmail.com",
+      "name": "Priya Sharma",
+      "created_at": "2027-01-01T14:12:56.854473+00:00"
+    },
+    {
       "call_id": "CALL-MYCZN2Q5-2775",
       "customer_name": "ahad",
       "guest_session_id": null,
@@ -1105,10 +1332,11 @@
   "settings": {
     "speed": 1.0,
     "tone": "Luxury Concierge",
-    "voice": "aarav-support",
-    "language": "en-IN",
+    "voice": "elena-warm",
+    "language": "Auto-detect",
     "reply_length": "Balanced",
     "custom_instructions": "",
+    "auto_detect_lang": true,
     "max_words": 35,
     "require_verification": true,
     "confirm_cancel": true,
