@@ -902,15 +902,13 @@ export default function AdminPortal({
     { id: 'dashboard', label: 'Admin Dashboard', icon: LayoutDashboard },
     { id: 'voice-manager', label: 'AI Voice Manager', icon: SlidersHorizontal },
     { id: 'calls', label: 'Call Logs', icon: History },
-    { id: 'orders', label: 'Orders & Catalog', icon: Package },
-    { id: 'settings', label: 'Settings', icon: Settings }
+    { id: 'orders', label: 'Orders & Catalog', icon: Package }
   ];
   const pageTitles = {
     dashboard: 'Admin Dashboard',
     'voice-manager': 'AI Voice Manager',
     calls: 'Call Logs & Transcripts',
-    orders: 'Orders & Catalog',
-    settings: 'Settings & System'
+    orders: 'Orders & Catalog'
   };
 
   return (
@@ -1738,81 +1736,6 @@ export default function AdminPortal({
                       </div>
                     </div>
                   ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* PAGE: SETTINGS */}
-          {activePage === 'settings' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-7 space-y-4">
-                <div className="aria-glass rounded-xl p-5">
-                  <h2 className="text-[15px] font-semibold text-white mb-3">Glass Opacity Preset</h2>
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {['clear', 'balanced', 'frosted'].map((preset) => (
-                      <button key={preset} type="button" onClick={() => { setGlassPreset(preset); onNotify?.(`Applied ${preset} glass preset`); }} className={`p-3 rounded-xl border capitalize text-[13px] font-medium cursor-pointer ${glassPreset === preset ? 'bg-purple-500/25 border-purple-400/60 text-white' : 'bg-white/[0.03] border-white/10 text-[#D1D5DB]'}`}>{preset}</button>
-                    ))}
-                  </div>
-                </div>
-                <div className="aria-glass rounded-xl p-5 space-y-2.5">
-                  <h2 className="text-[15px] font-semibold text-white mb-2">Voice Engine &amp; Privacy Toggles</h2>
-                  {[
-                    ['maskPhones', 'Mask Customer Phone Numbers', true, null],
-                    ['recordingStorage', 'Call Recording Storage', true, 'Active (WebM upload)']
-                  ].map(([key, label, active, badge]) => (
-                    <label key={key} className={`flex items-center justify-between p-3 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[13px] text-[#D1D5DB] ${active ? 'cursor-pointer' : 'opacity-55 cursor-not-allowed'}`}>
-                      <span className="flex items-center gap-2">
-                        {label}
-                        {badge && (
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] border ${active ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : 'bg-white/[0.06] border-white/10 text-[#9CA3AF]'}`}>
-                            {badge}
-                          </span>
-                        )}
-                      </span>
-                      <input type="checkbox" disabled={!active} checked={!!sysSettings[key]} onChange={(e) => setSysSettings((s) => ({ ...s, [key]: e.target.checked }))} className="accent-teal-400 w-4 h-4 disabled:cursor-not-allowed" />
-                    </label>
-                  ))}
-                </div>
-                <div className="aria-glass rounded-xl p-5 space-y-3">
-                  <h2 className="text-[15px] font-semibold text-white">API Endpoint &amp; Export</h2>
-                  <div className="flex items-center gap-2">
-                    <code className="flex-1 p-2.5 rounded-xl bg-black/35 border border-white/10 text-[11.5px] text-teal-200 truncate font-mono">{API_BASE || 'Not configured'}</code>
-                    <button type="button" disabled={!API_BASE} onClick={() => { try { navigator.clipboard?.writeText(API_BASE); } catch {} setCopiedWebhook(true); setTimeout(() => setCopiedWebhook(false), 1800); onNotify?.('API URL copied'); }} className="px-3 py-2.5 rounded-xl aria-glass hover:bg-white/[0.08] disabled:opacity-40 text-white text-[12px] flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed">
-                      {copiedWebhook ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}Copy
-                    </button>
-                  </div>
-                  <button type="button" onClick={handleExportConfigJSON} className="px-4 py-2 rounded-xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/40 text-indigo-100 text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer">
-                    <Download className="w-3.5 h-3.5" />Export AI Config (JSON)
-                  </button>
-                </div>
-              </div>
-
-              <div className="lg:col-span-5 space-y-4">
-                <div className="aria-glass rounded-xl p-5 space-y-3">
-                  <h2 className="text-[15px] font-semibold text-white">Admin Account Info</h2>
-                  <div className="space-y-2 text-[12.5px]">
-                    <div className="flex justify-between"><span className="text-[#9CA3AF]">Email</span><span className="text-white">{session.email}</span></div>
-                    <div className="flex justify-between"><span className="text-[#9CA3AF]">Role</span><span className="text-purple-200 font-medium">{session.role}</span></div>
-                    <div className="flex justify-between"><span className="text-[#9CA3AF]">Signed In</span><span className="text-[#D1D5DB] tabular-nums">{session.loggedInAt}</span></div>
-                  </div>
-                  <button type="button" onClick={handleLogout} className="w-full py-2.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
-                    <LogOut className="w-4 h-4" />Sign Out
-                  </button>
-                </div>
-                <div className="aria-glass rounded-xl p-5 space-y-3 border border-rose-400/25">
-                  <h2 className="text-[15px] font-semibold text-white">Reset Demo Data</h2>
-                  <p className="text-[12px] text-[#9CA3AF]">Restore all orders, calls, audit logs, and AI voice settings back to their default state.</p>
-                  {!confirmResetOpen ? (
-                    <button type="button" onClick={() => setConfirmResetOpen(true)} className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-rose-500/20 border border-white/15 text-[#D1D5DB] text-[12.5px] font-medium flex items-center gap-1.5 cursor-pointer">
-                      <RefreshCw className="w-3.5 h-3.5" />Reset All Demo Data
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <button type="button" onClick={handleResetAllDemoData} className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[12px] font-semibold cursor-pointer">Confirm Reset</button>
-                      <button type="button" onClick={() => setConfirmResetOpen(false)} className="px-3.5 py-2 rounded-xl bg-white/[0.08] text-[#D1D5DB] text-[12px] cursor-pointer">Cancel</button>
-                    </div>
-                  )}
                 </div>
               </div>
             </div>

@@ -1437,6 +1437,8 @@ export default function VoiceAssistantView({
               {/* Text fallback input for evaluators without a mic */}
               <form onSubmit={(e) => { e.preventDefault(); handleSend(inputText); }} className="px-4 py-2.5 flex items-center gap-2 shrink-0">
                 <input
+                  id="voice-chat-input"
+                  name="voice-chat-input"
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
@@ -1544,6 +1546,27 @@ export default function VoiceAssistantView({
               </div>
             </section>
           )}
+
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+              <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
+                <Package className="w-4 h-4 text-[#5EEAD4]" />
+                Sample Orders
+              </span>
+              <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
+            </div>
+            <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
+              {(orders || []).slice(0, 6).map((o) => (
+                <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
+                    <span className="text-[#9CA3AF] font-mono ml-1.5">••••{o.phone_last4}</span>
+                  </div>
+                  <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-medium border shrink-0 ${statusBadge(o.status)}`}>{o.status}</span>
+                </div>
+              ))}
+            </div>
+          </section>
 
           <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 flex-1 min-h-[160px] flex flex-col">
             <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
