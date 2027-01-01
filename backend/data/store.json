@@ -81,6 +81,189 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-MYCZN2Q5-2775",
+      "customer_name": "ahad",
+      "guest_session_id": null,
+      "customer_intent": "GENERAL_INQUIRY",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "UNRESOLVED",
+      "tools_used": [],
+      "handed_off_to_human": false,
+      "language": "en-IN",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced"
+      },
+      "call_summary": "Call ended (Silence Timeout). Intent: GENERAL_INQUIRY.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYCZN2Q5-2775.webm",
+      "duration_sec": 66,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Aria. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:46",
+          "speaker": "AI",
+          "text": "Are you still there? क्या आप अभी भी line पर हैं?",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:58",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "00:59",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        }
+      ],
+      "action_items": [],
+      "user_id": null,
+      "user_email": null,
+      "created_at": "2027-01-01T12:48:55.096708+00:00"
+    },
+    {
       "call_id": "CALL-MYCZ658K-C040",
       "customer_name": "Priya Sharma",
       "guest_session_id": null,

@@ -153,7 +153,7 @@ def normalize_lang_code(language: str | None) -> str:
         return "hi-IN"
     if raw in ("en", "en-in", "en-us", "en-gb", "english"):
         return "en-IN"
-    return "hi-IN"  # Best default for mixed Hinglish / Devanagari Bulbul TTS
+    return "en-IN"
 
 
 def _tone_instruction(tone: str) -> str:
@@ -207,14 +207,20 @@ def _language_instruction(language: str) -> str:
     )
 
 
-def _length_instruction(reply_length: str) -> str:
+def _length_instruction(reply_length: str, max_words: Any = None) -> str:
+    try:
+        limit = int(max_words) if max_words is not None else None
+    except (TypeError, ValueError):
+        limit = None
+    hint = f" Aim for under {max(15, min(120, limit))} words." if limit is not None else ""
     if (reply_length or "").strip().lower() == "detailed":
-        return "Reply length: Detailed. Give helpful context, next steps, and relevant policy details in 3–4 short spoken sentences."
-    return "Reply length: Short. Keep replies crisp in 1–2 brief spoken sentences suitable for voice."
+        return f"Reply length: Detailed. Give helpful context, next steps, and relevant policy details in 3–4 short spoken sentences.{hint}"
+    return f"Reply length: Short. Keep replies crisp in 1–2 brief spoken sentences suitable for voice.{hint}"
 
 
 def build_system_prompt(voice_settings: dict[str, Any] | None = None) -> str:
     cfg = {**DEFAULT_SETTINGS, **(voice_settings or {})}
+    effective_lang = "Auto-detect" if cfg.get("auto_detect_lang") else str(cfg.get("language", "Auto-detect"))
     custom = str(cfg.get("custom_instructions") or "").strip()
     custom_block = (
         f"\n\n### MANAGER CUSTOM INSTRUCTIONS (OPTIONAL — NEVER OVERRIDE POLICY)\n{custom}"
@@ -229,8 +235,8 @@ Speak naturally for audio output — no markdown, no bullet lists, no emojis.
 
 ### VOICE & STYLE SETTINGS (LIVE)
 - {_tone_instruction(str(cfg.get("tone", "Friendly")))}
-- {_language_instruction(str(cfg.get("language", "Auto-detect")))}
-- {_length_instruction(str(cfg.get("reply_length", "Short")))}
+- {_language_instruction(effective_lang)}
+- {_length_instruction(str(cfg.get("reply_length", "Short")), cfg.get("max_words"))}
 
 ### CRITICAL TTS SCRIPT RULE
 - Whenever outputting ANY Hindi words (in Hindi or Hinglish replies), you MUST write Hindi words in **Devanagari script** (e.g. `आपका order processing में है`, `जी बिल्कुल, मैं अभी check करती हूँ`).

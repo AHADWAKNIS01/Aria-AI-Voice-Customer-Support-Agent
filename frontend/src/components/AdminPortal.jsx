@@ -74,7 +74,8 @@ const mapCfgToBackend = (cfg) => ({
   speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
   tone: cfg?.tone || 'Friendly',
   voice: cfg?.voice || cfg?.voiceId || 'aria-neutral',
-  language: cfg?.language || 'Auto-detect',
+  auto_detect_lang: Boolean(cfg?.autoDetectLang ?? cfg?.auto_detect_lang),
+  language: (cfg?.autoDetectLang ?? cfg?.auto_detect_lang) ? 'Auto-detect' : (cfg?.language || 'Auto-detect'),
   reply_length: cfg?.reply_length || cfg?.replyLength || 'Short',
   custom_instructions: cfg?.custom_instructions ?? cfg?.customInstructions ?? '',
   max_words: Number(cfg?.max_words ?? cfg?.maxWords) || 35,
@@ -370,7 +371,10 @@ export default function AdminPortal({
   const [auditLog, setAuditLog] = useState(() => readStorage(STORAGE_AUDIT, DEFAULT_AUDIT));
 
   useEffect(() => {
-    setDraftConfig(savedConfig);
+    setDraftConfig({
+      ...savedConfig,
+      autoDetectLang: Boolean(savedConfig.autoDetectLang ?? savedConfig.auto_detect_lang ?? savedConfig.language === 'Auto-detect')
+    });
   }, [savedConfig]);
 
   // System settings
@@ -1270,7 +1274,7 @@ export default function AdminPortal({
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
                       {LANGUAGES.map((l) => (
-                        <button key={l.code} type="button" onClick={() => setDraftConfig((d) => ({ ...d, language: l.code }))} className={`text-left p-2.5 rounded-xl border cursor-pointer ${draftConfig.language === l.code ? 'bg-indigo-500/25 border-indigo-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'}`}>
+                        <button key={l.code} type="button" onClick={() => setDraftConfig((d) => ({ ...d, language: l.code, autoDetectLang: l.code === 'Auto-detect' }))} className={`text-left p-2.5 rounded-xl border cursor-pointer ${draftConfig.language === l.code ? 'bg-indigo-500/25 border-indigo-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'}`}>
                           <div className="text-[12.5px] font-semibold">{l.label}</div>
                           <div className="text-[10.5px] text-[#9CA3AF]">{l.sub}</div>
                         </button>
