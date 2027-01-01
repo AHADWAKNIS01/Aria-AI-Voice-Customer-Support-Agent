@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any
 
 import store
+
+logger = logging.getLogger(__name__)
 
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -15,7 +19,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "order_id": {"type": "string", "description": "Order ID like ORD-101"},
+                    "order_id": {"type": "string", "description": "Order ID or bare number like 101 or ORD-101"},
                     "phone_last4": {"type": "string", "description": "Last 4 digits of customer phone number"},
                 },
                 "required": ["order_id", "phone_last4"],
@@ -30,7 +34,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "order_id": {"type": "string", "description": "Order ID like ORD-103"},
+                    "order_id": {"type": "string", "description": "Order ID or bare number like 103 or ORD-103"},
                     "phone_last4": {"type": "string", "description": "Last 4 digits of customer phone number"},
                     "confirmed": {"type": "boolean", "description": "True ONLY if customer explicitly confirmed YES to cancel this order."},
                 },
@@ -57,22 +61,40 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
 ]
 
 
-def _normalize_order_id(raw: str) -> str:
-    s = (raw or "").strip().upper().replace(" ", "-")
-    if s.isdigit():
-        return f"ORD-{s}"
-    return s
+def _normalize_order_id(raw: Any) -> str:
+    s = str(raw or "").strip().upper()
+    if not s:
+        return ""
+    m = re.search(r"(\d+)", s)
+    if m:
+        return f"ORD-{m.group(1)}"
+    return s.replace(" ", "-")
 
 
-def _normalize_phone4(raw: str) -> str:
-    digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
+def _normalize_phone4(raw: Any) -> str:
+    digits = re.sub(r"\D", "", str(raw or ""))
     return digits[-4:] if len(digits) >= 4 else digits
+
+
+def _extract_order_phone4(order: dict[str, Any]) -> str:
+    for key in ("phone_last4", "phone_last_4", "phone"):
+        val = order.get(key)
+        if val is not None and str(val).strip() != "":
+            p4 = _normalize_phone4(val)
+            if p4:
+                return p4
+    return ""
 
 
 def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
     oid = _normalize_order_id(order_id)
     p4 = _normalize_phone4(phone_last4)
     if not oid or len(p4) != 4:
+        logger.warning(
+            "get_order_details 400: invalid input (oid_present=%s, phone_digits=%d)",
+            bool(oid),
+            len(p4),
+        )
         return {
             "verified": False,
             "status_code": 400,
@@ -81,8 +103,24 @@ def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
         }
 
     order = store.get_order(oid)
-    if not order or str(order.get("phone_last4", "")).strip() != p4:
+    if not order:
+        logger.warning("get_order_details 403: order_not_found (normalized_id=%s)", oid)
         # Never leak whether the order exists or any details on mismatch
+        return {
+            "verified": False,
+            "status_code": 403,
+            "error": "VERIFICATION_FAILED",
+            "message": "Order ID and last 4 digits of the phone number do not match our records.",
+        }
+
+    stored_p4 = _extract_order_phone4(order)
+    if not stored_p4 or stored_p4 != p4:
+        logger.warning(
+            "get_order_details 403: %s (order_id=%s, keys_present=%s)",
+            "phone_missing_on_order" if not stored_p4 else "phone_mismatch",
+            oid,
+            [k for k in ("phone_last4", "phone_last_4", "phone") if order.get(k) not in (None, "")],
+        )
         return {
             "verified": False,
             "status_code": 403,

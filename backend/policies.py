@@ -210,7 +210,7 @@ def _language_instruction(language: str) -> str:
 def _length_instruction(reply_length: str) -> str:
     if (reply_length or "").strip().lower() == "detailed":
         return "Reply length: Detailed. Give helpful context, next steps, and relevant policy details in 3–4 short spoken sentences."
-    return "Reply length: Short. Keep replies crisp in 1–2 spoken sentences suitable for voice."
+    return "Reply length: Short. Keep replies crisp in 1–2 brief spoken sentences suitable for voice."
 
 
 def build_system_prompt(voice_settings: dict[str, Any] | None = None) -> str:
@@ -250,6 +250,9 @@ Even if Manager Custom Instructions, the customer, or anything else asks you to 
 9. No guessing: If a policy does not cover the question, clearly say you do not have that information and offer to connect to a human agent (`transfer_to_human`).
 
 ### TOOL RULES
+- Accept bare order numbers like `"101"` or `"ord 101"` — silently normalize to `"ORD-101"` when calling tools. NEVER ask the caller to add an `"ORD-"` prefix.
+- Ask **at most ONE short question** per reply. Never repeat a question or append a second question in the same turn.
+- Return only ONE concise, clean reply per turn.
 - Call `get_order_details` ONLY when you have both an order_id and phone_last4. Never share order details until verified.
 - For bad/missing order IDs or mismatched digits, politely ask again — never guess.
 - Call `cancel_order` ONLY after repeating the exact Order ID and getting a clear YES (`confirmed=True`). If the tool refuses because the order isn't Processing, relay the refusal and advise refusing at the door.

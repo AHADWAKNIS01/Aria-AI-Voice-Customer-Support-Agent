@@ -117,25 +117,45 @@ def _write_local(data: dict[str, Any]) -> None:
 
 # ---------------- Orders ----------------
 
+def _merge_with_seeds(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for seed in get_seed_orders():
+        by_id[str(seed["order_id"]).strip().upper()] = seed
+    for row in rows:
+        oid = str(row.get("order_id") or "").strip().upper()
+        if not oid:
+            continue
+        if oid in by_id:
+            seed = by_id[oid]
+            merged = {**seed, **row, "order_id": oid}
+            if not any(merged.get(k) not in (None, "") for k in ("phone_last4", "phone_last_4", "phone")):
+                merged["phone_last4"] = seed["phone_last4"]
+            by_id[oid] = merged
+        else:
+            by_id[oid] = {**row, "order_id": oid}
+    return list(by_id.values())
+
+
 def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
     def _is_shared_seed(o: dict[str, Any]) -> bool:
-        return not o.get("user_id") and str(o.get("order_id") or "").upper() in SEED_ORDER_IDS
+        return str(o.get("order_id") or "").strip().upper() in SEED_ORDER_IDS
 
+    merged_rows = _merge_with_seeds(rows)
     if include_all:
-        selected = list(rows)
+        selected = merged_rows
     elif user_id:
-        selected = [o for o in rows if str(o.get("user_id") or "") == user_id or _is_shared_seed(o)]
+        selected = [o for o in merged_rows if str(o.get("user_id") or "") == user_id or _is_shared_seed(o)]
     else:
         selected = [
-            o for o in rows
+            o for o in merged_rows
             if (guest_session_id and str(o.get("guest_session_id") or "") == guest_session_id)
             or _is_shared_seed(o)
         ]
 
-    # Dedupe by order_id (real DB / non-empty status row wins, sorted by order_id)
+    # Dedupe by order_id (sorted by order_id)
     deduped: dict[str, dict[str, Any]] = {}
     for o in selected:
-        oid = str(o.get("order_id") or "").upper()
+        oid = str(o.get("order_id") or "").strip().upper()
         if not oid:
             continue
         prev = deduped.get(oid)
@@ -163,9 +183,14 @@ def list_orders(
 
 def get_order(order_id: str) -> dict[str, Any] | None:
     oid = (order_id or "").strip().upper()
-    for o in list_orders():
-        if str(o.get("order_id", "")).upper() == oid:
+    if not oid:
+        return None
+    for o in list_orders(include_all=True):
+        if str(o.get("order_id", "")).strip().upper() == oid:
             return o
+    for seed in get_seed_orders():
+        if str(seed.get("order_id", "")).strip().upper() == oid:
+            return seed
     return None
 
 

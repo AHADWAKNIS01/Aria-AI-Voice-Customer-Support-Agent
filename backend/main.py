@@ -8,8 +8,9 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, AsyncIterator
 
 logger = logging.getLogger(__name__)
 
@@ -17,17 +18,24 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 load_dotenv()
 
 import store
 from policies import build_system_prompt, clamp_speed, resolve_speaker
-from providers import call_llm, sarvam_stt, sarvam_tts
+from providers import call_llm, close_http_client, sarvam_stt, sarvam_tts
 from tools import TOOL_SCHEMAS, execute_tool
 
-app = FastAPI(title="Aria Voice Agent API", version="1.0.0")
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    yield
+    await close_http_client()
+
+
+app = FastAPI(title="Aria Voice Agent API", version="1.0.0", lifespan=_lifespan)
 
 DEFAULT_CORS_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
 raw_origins = os.getenv("CORS_ORIGINS", ",".join(DEFAULT_CORS_ORIGINS))
@@ -85,6 +93,79 @@ def _build_llm_messages(system_prompt: str, history: list[dict[str, Any]], user_
     return messages
 
 
+def _clean_reply_text(text: str) -> str:
+    s = re.sub(r"\s+", " ", (text or "")).strip()
+    if not s:
+        return ""
+    # Fix missing spaces where sentences/questions get joined (e.g. "order?Please")
+    s = re.sub(r"([?!])(?=[A-Za-z\u0900-\u097F])", r"\1 ", s)
+    s = re.sub(r"([a-z\u0900-\u097F]\.)(?=[A-Z\u0900-\u097F])", r"\1 ", s)
+    # Deduplicate repeated identical sentences in a single turn
+    parts = [p.strip() for p in re.split(r"(?<=[.?!।])\s+", s) if p.strip()]
+    seen: set[str] = set()
+    unique: list[str] = []
+    for p in parts:
+        key = re.sub(r"\s+", " ", p).lower()
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return " ".join(unique).strip()
+
+
+def _build_runtime_system_prompt(cfg: dict[str, Any]) -> str:
+    system_prompt = build_system_prompt(cfg)
+    runtime_notes: list[str] = []
+    if cfg.get("max_words"):
+        try:
+            mw = max(15, min(200, int(cfg["max_words"])))
+            runtime_notes.append(f"- Keep replies within approximately {mw} words.")
+        except (TypeError, ValueError):
+            pass
+    if cfg.get("read_order_ids_slowly"):
+        runtime_notes.append("- When reading Order IDs aloud, pause slightly between characters (e.g., O-R-D 1-0-3).")
+    if cfg.get("auto_escalate_frustrated"):
+        runtime_notes.append(
+            f"- Escalate to human (`transfer_to_human`) promptly if the caller sounds frustrated (threshold ~{cfg.get('escalation_threshold', 72)}%)."
+        )
+    for key, label in (
+        ("greeting_script", "Opening greeting reference"),
+        ("verification_script", "Verification prompt style"),
+        ("cancel_script", "Cancellation confirmation style"),
+        ("closing_script", "Closing / handoff style"),
+    ):
+        val = str(cfg.get(key) or "").strip()
+        if val:
+            runtime_notes.append(f"- {label}: {val}")
+    if runtime_notes:
+        extra_block = "\n\n### LIVE MANAGER CONTROLS (NEVER OVERRIDE SECTION 5)\n" + "\n".join(runtime_notes) + "\n\n"
+        marker = "### IMMUTABLE AURA SKINCARE POLICIES"
+        if marker in system_prompt:
+            system_prompt = system_prompt.replace(marker, extra_block + marker, 1)
+        else:
+            system_prompt += extra_block
+    return system_prompt
+
+
+def _summarize_tool_result(fn_name: str, result: dict[str, Any]) -> str:
+    if fn_name == "get_order_details":
+        if result.get("verified") and result.get("order"):
+            o = result["order"]
+            return f"Verified {o.get('order_id')} ({o.get('status')})"
+        return str(result.get("message") or result.get("error") or "Verification failed")
+    if fn_name == "cancel_order":
+        if result.get("cancelled"):
+            return f"Cancelled {result.get('order_id')}"
+        return str(result.get("message") or result.get("error") or "Cancellation refused")
+    if fn_name == "transfer_to_human":
+        oid = (result.get("handoff_card") or {}).get("order_id", "N/A")
+        return f"Escalated to human ({oid})"
+    return str(result.get("message") or result.get("status_code") or "done")
+
+
+def _sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
 @app.post("/api/voice/turn")
 async def voice_turn(
     audio: UploadFile | None = File(default=None),
@@ -105,6 +186,7 @@ async def voice_turn(
     speaker = resolve_speaker(cfg.get("voice") or cfg.get("voiceId"))
     speed = clamp_speed(cfg.get("speed", 1.0))
     language = str(cfg.get("language") or "Auto-detect")
+    reply_length = str(cfg.get("reply_length") or "Short")
 
     # 1. STT (or optional typed input / silence trigger)
     t_stt = time.perf_counter()
@@ -141,36 +223,7 @@ async def voice_turn(
     if not isinstance(hist_list, list):
         hist_list = []
 
-    system_prompt = build_system_prompt(cfg)
-    runtime_notes: list[str] = []
-    if cfg.get("max_words"):
-        try:
-            mw = max(15, min(200, int(cfg["max_words"])))
-            runtime_notes.append(f"- Keep replies within approximately {mw} words.")
-        except (TypeError, ValueError):
-            pass
-    if cfg.get("read_order_ids_slowly"):
-        runtime_notes.append("- When reading Order IDs aloud, pause slightly between characters (e.g., O-R-D 1-0-3).")
-    if cfg.get("auto_escalate_frustrated"):
-        runtime_notes.append(
-            f"- Escalate to human (`transfer_to_human`) promptly if the caller sounds frustrated (threshold ~{cfg.get('escalation_threshold', 72)}%)."
-        )
-    for key, label in (
-        ("greeting_script", "Opening greeting reference"),
-        ("verification_script", "Verification prompt style"),
-        ("cancel_script", "Cancellation confirmation style"),
-        ("closing_script", "Closing / handoff style"),
-    ):
-        val = str(cfg.get(key) or "").strip()
-        if val:
-            runtime_notes.append(f"- {label}: {val}")
-    if runtime_notes:
-        extra_block = "\n\n### LIVE MANAGER CONTROLS (NEVER OVERRIDE SECTION 5)\n" + "\n".join(runtime_notes) + "\n\n"
-        marker = "### IMMUTABLE AURA SKINCARE POLICIES"
-        if marker in system_prompt:
-            system_prompt = system_prompt.replace(marker, extra_block + marker, 1)
-        else:
-            system_prompt += extra_block
+    system_prompt = _build_runtime_system_prompt(cfg)
     messages = _build_llm_messages(system_prompt, hist_list, user_text)
 
     tools_used: list[dict[str, Any]] = []
@@ -182,10 +235,10 @@ async def voice_turn(
     t_llm = time.perf_counter()
     try:
         for _ in range(3):
-            msg = await call_llm(messages, tools=TOOL_SCHEMAS)
+            msg = await call_llm(messages, tools=TOOL_SCHEMAS, reply_length=reply_length)
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
-                reply_text = str(msg.get("content") or "").strip()
+                reply_text = _clean_reply_text(str(msg.get("content") or ""))
                 break
 
             messages.append(msg)
@@ -255,6 +308,167 @@ async def voice_turn(
     if tts_error:
         resp["tts_error"] = tts_error
     return resp
+
+
+@app.post("/api/voice/turn/stream")
+async def voice_turn_stream(
+    audio: UploadFile | None = File(default=None),
+    text_override: str | None = Form(default=None),
+    call_id: str = Form(default="CALL-LIVE"),
+    history: str = Form(default="[]"),
+    voice_settings: str = Form(default="{}"),
+) -> StreamingResponse:
+    audio_bytes = await audio.read() if audio is not None else b""
+    audio_filename = (audio.filename if audio is not None else None) or "audio.webm"
+    audio_content_type = (audio.content_type if audio is not None else None) or "audio/webm"
+
+    async def event_gen() -> AsyncIterator[str]:
+        t0 = time.perf_counter()
+        stt_ms = 0
+        llm_ms = 0
+        tts_ms = 0
+
+        saved_cfg = store.get_settings()
+        incoming_cfg = _safe_json(voice_settings, {})
+        cfg = {**saved_cfg, **(incoming_cfg if isinstance(incoming_cfg, dict) else {})}
+        speaker = resolve_speaker(cfg.get("voice") or cfg.get("voiceId"))
+        speed = clamp_speed(cfg.get("speed", 1.0))
+        language = str(cfg.get("language") or "Auto-detect")
+        reply_length = str(cfg.get("reply_length") or "Short")
+
+        # 1. STT
+        t_stt = time.perf_counter()
+        user_text = (text_override or "").strip()
+        if not user_text and audio_bytes:
+            try:
+                user_text = await sarvam_stt(
+                    audio_bytes,
+                    filename=audio_filename,
+                    content_type=audio_content_type,
+                    language=language,
+                )
+            except Exception as exc:
+                yield _sse_event("error", {"stage": "stt", "detail": str(exc)})
+                return
+        stt_ms = int((time.perf_counter() - t_stt) * 1000)
+
+        yield _sse_event("user", {"user_text": user_text, "stt_ms": stt_ms})
+
+        if not user_text:
+            yield _sse_event(
+                "reply",
+                {
+                    "reply_text": "",
+                    "audio_base64": "",
+                    "latency": {
+                        "stt_ms": stt_ms,
+                        "llm_ms": 0,
+                        "tts_ms": 0,
+                        "total_ms": int((time.perf_counter() - t0) * 1000),
+                    },
+                    "end_call": False,
+                    "tts_error": None,
+                },
+            )
+            return
+
+        # 2. LLM + tool loop
+        hist_list = _safe_json(history, [])
+        if not isinstance(hist_list, list):
+            hist_list = []
+
+        system_prompt = _build_runtime_system_prompt(cfg)
+        messages = _build_llm_messages(system_prompt, hist_list, user_text)
+
+        handoff_card: dict[str, Any] | None = None
+        end_call = False
+        reply_text = ""
+
+        t_llm = time.perf_counter()
+        try:
+            for _ in range(3):
+                msg = await call_llm(messages, tools=TOOL_SCHEMAS, reply_length=reply_length)
+                tool_calls = msg.get("tool_calls") or []
+                if not tool_calls:
+                    reply_text = _clean_reply_text(str(msg.get("content") or ""))
+                    break
+
+                messages.append(msg)
+                for tc in tool_calls:
+                    fn = tc.get("function") or {}
+                    fn_name = str(fn.get("name") or "")
+                    raw_args = fn.get("arguments")
+                    args = raw_args if isinstance(raw_args, dict) else _safe_json(raw_args, {})
+                    result = execute_tool(fn_name, args if isinstance(args, dict) else {})
+
+                    step_updates: list[dict[str, Any]] = []
+                    step_handoff: dict[str, Any] | None = None
+                    if fn_name == "cancel_order" and result.get("cancelled") and result.get("order"):
+                        step_updates.append(result["order"])
+                    if fn_name == "transfer_to_human" and result.get("handoff_card"):
+                        step_handoff = result["handoff_card"]
+                        handoff_card = step_handoff
+                        end_call = True
+
+                    yield _sse_event(
+                        "tool",
+                        {
+                            "tool": fn_name,
+                            "result_summary": _summarize_tool_result(fn_name, result),
+                            "order_updates": step_updates,
+                            "handoff_card": step_handoff,
+                        },
+                    )
+
+                    messages.append({
+                        "role": "tool",
+                        "tool_call_id": tc.get("id", fn_name),
+                        "content": json.dumps(result, ensure_ascii=False),
+                    })
+        except Exception as exc:
+            yield _sse_event("error", {"stage": "llm", "detail": str(exc)})
+            return
+        llm_ms = int((time.perf_counter() - t_llm) * 1000)
+
+        if not reply_text:
+            reply_text = (
+                "I'm connecting you to a human specialist now with your details."
+                if handoff_card
+                else "Sorry, I couldn't process that right now. Could you please repeat?"
+            )
+
+        # 3. TTS
+        t_tts = time.perf_counter()
+        audio_base64: str | None = ""
+        tts_error: str | None = None
+        try:
+            audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=language)
+        except Exception as exc:
+            audio_base64 = None
+            tts_error = str(exc)[:180]
+        tts_ms = int((time.perf_counter() - t_tts) * 1000)
+
+        yield _sse_event(
+            "reply",
+            {
+                "reply_text": reply_text,
+                "audio_base64": audio_base64,
+                "latency": {
+                    "stt_ms": stt_ms,
+                    "llm_ms": llm_ms,
+                    "tts_ms": tts_ms,
+                    "total_ms": int((time.perf_counter() - t0) * 1000),
+                },
+                "end_call": end_call,
+                "tts_error": tts_error,
+            },
+        )
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/tts/preview")

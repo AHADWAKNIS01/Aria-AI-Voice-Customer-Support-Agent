@@ -19,6 +19,25 @@ SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
 SARVAM_CHAT_URL = "https://api.sarvam.ai/v1/chat/completions"
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
+_HTTP_CLIENT: httpx.AsyncClient | None = None
+
+
+def get_http_client() -> httpx.AsyncClient:
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is None or _HTTP_CLIENT.is_closed:
+        _HTTP_CLIENT = httpx.AsyncClient(
+            timeout=httpx.Timeout(25.0, connect=5.0),
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=40, keepalive_expiry=60.0),
+        )
+    return _HTTP_CLIENT
+
+
+async def close_http_client() -> None:
+    global _HTTP_CLIENT
+    if _HTTP_CLIENT is not None and not _HTTP_CLIENT.is_closed:
+        await _HTTP_CLIENT.aclose()
+    _HTTP_CLIENT = None
+
 
 async def sarvam_stt(
     audio_bytes: bytes,
@@ -40,26 +59,28 @@ async def sarvam_stt(
     files = {"file": (filename or "audio.webm", audio_bytes, clean_ct)}
     headers = {"api-subscription-key": api_key}
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(SARVAM_STT_URL, headers=headers, data=data, files=files)
-        if resp.status_code == 400 and "keyterms" in resp.text.lower():
-            # Fallback in case account/endpoint expects prompt string instead of keyterms
-            data.pop("keyterms", None)
-            data["prompt"] = ", ".join(KEYTERMS)
-            resp = await client.post(SARVAM_STT_URL, headers=headers, data=data, files=files)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Sarvam STT error ({resp.status_code}): {resp.text[:240]}")
-        payload = resp.json()
-        return str(payload.get("transcript") or "").strip()
+    client = get_http_client()
+    resp = await client.post(SARVAM_STT_URL, headers=headers, data=data, files=files, timeout=20.0)
+    if resp.status_code == 400 and "keyterms" in resp.text.lower():
+        # Fallback in case account/endpoint expects prompt string instead of keyterms
+        data.pop("keyterms", None)
+        data["prompt"] = ", ".join(KEYTERMS)
+        resp = await client.post(SARVAM_STT_URL, headers=headers, data=data, files=files, timeout=20.0)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Sarvam STT error ({resp.status_code}): {resp.text[:240]}")
+    payload = resp.json()
+    return str(payload.get("transcript") or "").strip()
 
 
 async def call_llm(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
+    reply_length: str = "Short",
 ) -> dict[str, Any]:
     provider = os.getenv("LLM_PROVIDER", "groq").strip().lower()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    max_tok = 500 if (reply_length or "").strip().lower() == "detailed" else 220
 
     use_sarvam = provider == "sarvam" or not groq_key
     if use_sarvam:
@@ -71,39 +92,69 @@ async def call_llm(
             "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 700,
+            "max_tokens": max_tok,
         }
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
     else:
         url = GROQ_CHAT_URL
+        model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
         body = {
-            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            "model": model,
             "messages": messages,
             "temperature": 0.3,
-            "max_tokens": 700,
+            "max_completion_tokens": max_tok,
         }
+        if "gpt-oss" in model.lower():
+            body["reasoning_effort"] = "low"
+            body["reasoning_format"] = "hidden"
         if tools:
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
-    async with httpx.AsyncClient(timeout=25.0) as client:
-        resp = await client.post(url, headers=headers, json=body)
-        if resp.status_code >= 400 and not use_sarvam and sarvam_key:
-            # Graceful provider fallback to sarvam-105b if Groq errors out
-            fb_body = {**body, "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b")}
-            fb_resp = await client.post(
-                SARVAM_CHAT_URL,
-                headers={"api-subscription-key": sarvam_key, "Content-Type": "application/json"},
-                json=fb_body,
-            )
-            if fb_resp.status_code < 400:
-                return fb_resp.json()["choices"][0]["message"]
-        if resp.status_code >= 400:
-            raise RuntimeError(f"LLM error ({resp.status_code}): {resp.text[:260]}")
-        return resp.json()["choices"][0]["message"]
+    client = get_http_client()
+    resp = await client.post(url, headers=headers, json=body, timeout=25.0)
+    if resp.status_code == 400 and not use_sarvam:
+        err_low = resp.text.lower()
+        retry_body = dict(body)
+        changed = False
+        if "reasoning_format" in err_low and "reasoning_format" in retry_body:
+            retry_body.pop("reasoning_format", None)
+            changed = True
+        if "reasoning_effort" in err_low and "reasoning_effort" in retry_body:
+            retry_body.pop("reasoning_effort", None)
+            changed = True
+        if "max_completion_tokens" in err_low and "max_completion_tokens" in retry_body:
+            retry_body["max_tokens"] = retry_body.pop("max_completion_tokens")
+            changed = True
+        if changed:
+            resp = await client.post(url, headers=headers, json=retry_body, timeout=25.0)
+    if resp.status_code >= 400 and not use_sarvam and sarvam_key:
+        # Graceful provider fallback to sarvam-105b if Groq errors out
+        fb_body: dict[str, Any] = {
+            "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
+            "messages": messages,
+            "temperature": 0.3,
+            "max_tokens": max_tok,
+        }
+        if tools:
+            fb_body["tools"] = tools
+            fb_body["tool_choice"] = "auto"
+        fb_resp = await client.post(
+            SARVAM_CHAT_URL,
+            headers={"api-subscription-key": sarvam_key, "Content-Type": "application/json"},
+            json=fb_body,
+            timeout=25.0,
+        )
+        if fb_resp.status_code < 400:
+            msg = fb_resp.json()["choices"][0]["message"]
+            return {k: v for k, v in msg.items() if k != "reasoning"}
+    if resp.status_code >= 400:
+        raise RuntimeError(f"LLM error ({resp.status_code}): {resp.text[:260]}")
+    msg = resp.json()["choices"][0]["message"]
+    return {k: v for k, v in msg.items() if k != "reasoning"}
 
 
 async def sarvam_tts(
@@ -134,9 +185,9 @@ async def sarvam_tts(
     }
     headers = {"api-subscription-key": api_key, "Content-Type": "application/json"}
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(SARVAM_TTS_URL, headers=headers, json=payload)
-        if resp.status_code >= 400:
-            raise RuntimeError(f"Sarvam TTS error ({resp.status_code}): {resp.text[:240]}")
-        audios = resp.json().get("audios") or []
-        return str(audios[0]) if audios else ""
+    client = get_http_client()
+    resp = await client.post(SARVAM_TTS_URL, headers=headers, json=payload, timeout=20.0)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"Sarvam TTS error ({resp.status_code}): {resp.text[:240]}")
+    audios = resp.json().get("audios") or []
+    return str(audios[0]) if audios else ""
