@@ -762,7 +762,7 @@ export default function AdminPortal({
   const filteredCalls = useMemo(() => {
     const q = callSearch.trim().toLowerCase();
     return calls.filter((c) => {
-      const sent = c.sentiment === 'Review' ? 'Needs Review' : (c.sentiment || 'Neutral');
+      const sent = (c.sentiment === 'Review' || c.sentiment === 'Negative') ? 'Needs Review' : (c.sentiment || 'Neutral');
       const matchSent = callSentimentFilter === 'All' || sent === callSentimentFilter;
       const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.callCode || '').toLowerCase().includes(q) || (c.summary || '').toLowerCase().includes(q);
       return matchSent && matchQ;
@@ -824,7 +824,7 @@ export default function AdminPortal({
   const sentimentStats = useMemo(() => {
     const total = Math.max(1, calls.length);
     const pos = calls.filter((c) => c.sentiment === 'Positive').length;
-    const rev = calls.filter((c) => c.sentiment === 'Review' || c.sentiment === 'Needs Review').length;
+    const rev = calls.filter((c) => c.sentiment === 'Review' || c.sentiment === 'Needs Review' || c.sentiment === 'Negative').length;
     const neu = Math.max(0, calls.length - pos - rev);
     return {
       posPct: Math.round((pos / total) * 100),

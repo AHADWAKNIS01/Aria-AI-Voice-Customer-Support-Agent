@@ -33,9 +33,17 @@ export const getAuthHeaders = async () => {
   return { 'X-Guest-Session': getGuestSessionId() };
 };
 
+const normalizeSentiment = (raw) => {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'POSITIVE') return { label: 'Positive', upper: 'POSITIVE' };
+  if (s === 'NEGATIVE' || s === 'REVIEW' || s === 'NEEDS REVIEW') return { label: 'Negative', upper: 'NEGATIVE' };
+  return { label: 'Neutral', upper: 'NEUTRAL' };
+};
+
 export const rowToCall = (r) => {
   const cid = r.call_id || r.id;
   const cname = r.customer_name || r.name || '';
+  const sent = normalizeSentiment(r.customer_sentiment ?? r.sentiment);
   return {
     id: r.id || cid,
     call_id: cid,
@@ -55,14 +63,14 @@ export const rowToCall = (r) => {
     isTicking: false,
     avatarType: r.avatar_type || 'initials',
     aiStatus: r.ai_status || 'Summary',
-    sentiment: r.sentiment || 'Positive',
+    sentiment: sent.label,
     aiQualityScore: r.ai_quality_score ?? 85,
     resolution_status: r.resolution_status ?? (r.handed_off_to_human ? 'HANDED_OFF' : 'RESOLVED'),
     handed_off_to_human: Boolean(r.handed_off_to_human),
     call_summary: r.call_summary ?? r.summary ?? '',
     customer_intent: r.customer_intent ?? null,
     customer_verified: Boolean(r.customer_verified),
-    customer_sentiment: r.customer_sentiment ?? null,
+    customer_sentiment: sent.upper,
     tools_used: r.tools_used ?? r.tool_trace ?? [],
     voice_settings: r.voice_settings ?? null,
     language: r.language ?? null,
@@ -75,7 +83,9 @@ export const rowToCall = (r) => {
   };
 };
 
-export const callToRow = (c, userId) => ({
+export const callToRow = (c, userId) => {
+  const sent = normalizeSentiment(c.customer_sentiment ?? c.sentiment);
+  return {
   id: c.id || c.call_id,
   call_id: c.call_id ?? c.id ?? null,
   call_code: c.callCode || c.call_id,
@@ -91,14 +101,14 @@ export const callToRow = (c, userId) => ({
   display_timestamp: c.timestamp || null,
   avatar_type: c.avatarType || 'initials',
   ai_status: c.aiStatus || 'Summary',
-  sentiment: c.sentiment || 'Positive',
+  sentiment: sent.label,
   ai_quality_score: c.aiQualityScore ?? 85,
   resolution_status: c.resolution_status ?? null,
   handed_off_to_human: Boolean(c.handed_off_to_human),
   call_summary: c.call_summary ?? c.summary ?? '',
   customer_intent: c.customer_intent ?? null,
   customer_verified: Boolean(c.customer_verified),
-  customer_sentiment: c.customer_sentiment ?? null,
+  customer_sentiment: sent.upper,
   tools_used: c.tools_used ?? [],
   voice_settings: c.voice_settings ?? null,
   language: c.language ?? null,
@@ -108,7 +118,8 @@ export const callToRow = (c, userId) => ({
   transcript: c.transcript || [],
   tool_trace: c.toolsUsed || [],
   notes: c.notes || ''
-});
+  };
+};
 
 export const rowToOrder = (r) => ({
   order_id: r.order_id,

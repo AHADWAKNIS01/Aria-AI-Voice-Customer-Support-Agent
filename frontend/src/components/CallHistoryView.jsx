@@ -60,7 +60,7 @@ const WAVE_BARS = [
 const SPEEDS = [1, 1.25, 1.5, 2];
 
 const getSentimentStyle = (sentiment) => {
-  const s = (sentiment || 'Positive').toLowerCase();
+  const s = (sentiment || 'Neutral').toLowerCase();
   if (s === 'review' || s === 'needs review' || s === 'negative') {
     return {
       label: 'Review',
@@ -180,7 +180,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
   const filteredCalls = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return calls.filter((c) => {
-      const s = (c.sentiment || 'Positive').toLowerCase();
+      const s = (c.sentiment || 'Neutral').toLowerCase();
       if (filter === 'Positive' && s !== 'positive') return false;
       if (
         filter === 'Needs Review' &&
@@ -302,7 +302,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     const sumSec = calls.reduce((acc, c) => acc + getCallDurationSec(c), 0);
     const avgSec = total ? sumSec / total : 0;
     const positive = calls.filter(
-      (c) => (c.sentiment || 'Positive').toLowerCase() === 'positive'
+      (c) => (c.sentiment || 'Neutral').toLowerCase() === 'positive'
     ).length;
     return {
       total,
@@ -329,7 +329,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
           getCallDisplayId(c),
           `"${(c.customer_name || c.name || '').replace(/"/g, '""')}"`,
           c.status || '',
-          c.sentiment || 'Positive',
+          c.sentiment || 'Neutral',
           formatTime(getCallDurationSec(c)),
           `"${(c.timestamp || 'Today').replace(/"/g, '""')}"`,
           `"${getCallSummary(c).replace(/\n/g, ' ').replace(/"/g, '""')}"`
