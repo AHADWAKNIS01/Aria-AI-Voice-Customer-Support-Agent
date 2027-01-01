@@ -461,6 +461,33 @@ export default function AdminPortal({
     () => String(selectedCall?.call_summary || selectedCall?.summary || selectedCall?.notes || '').trim().slice(0, 480),
     [selectedCall]
   );
+  const effSavedCfg = savedConfig || aiConfig || DEFAULT_AI_CONFIG;
+  const effCallVoice = effSavedCfg.voiceId || effSavedCfg.voice || 'simran_en_customer';
+  const effCallSpeed = Math.max(0.7, Math.min(1.3, Number(effSavedCfg.speed) || 1.0));
+  const effCallTone = effSavedCfg.tone || 'Friendly';
+  const effCallLang = selectedCall?.language || effSavedCfg.language || 'Auto-detect';
+  const savedVoiceKey = `${effCallVoice}|${effCallSpeed}|${effCallTone}|${effSavedCfg.language || 'Auto-detect'}`;
+  const callTtsCacheKey = selectedCallKey && callSummaryText ? `${selectedCallKey}|${savedVoiceKey}|${callSummaryText}` : null;
+
+  // Clear cached summary TTS blobs when savedConfig changes (never draftConfig)
+  useEffect(() => {
+    const oldUrls = Object.values(callTtsCacheRef.current);
+    callTtsCacheRef.current = {};
+    oldUrls.forEach((u) => {
+      try { URL.revokeObjectURL(u); } catch {}
+    });
+    if (!storedCallAudioUrl) {
+      if (callAudioRef.current) {
+        callAudioRef.current.pause();
+        callAudioRef.current.currentTime = 0;
+      }
+      setIsPlayingCall(false);
+      setCallPlaySec(0);
+      setCallAudioDuration(0);
+      setCallGeneratedUrl(null);
+      callPendingPlayRef.current = false;
+    }
+  }, [savedVoiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setIsPlayingCall(false);
@@ -470,12 +497,12 @@ export default function AdminPortal({
     callPendingPlayRef.current = false;
     callProbedSrcRef.current = null;
     callProbingRef.current = false;
-    setCallGeneratedUrl(selectedCallKey ? callTtsCacheRef.current[selectedCallKey] || null : null);
+    setCallGeneratedUrl(callTtsCacheKey ? callTtsCacheRef.current[callTtsCacheKey] || null : null);
     if (callAudioRef.current) {
       callAudioRef.current.pause();
       callAudioRef.current.currentTime = 0;
     }
-  }, [selectedCallKey]);
+  }, [selectedCallKey, callTtsCacheKey]);
 
   const handleCallAudioMetadata = (el) => {
     if (!el) return;
@@ -528,7 +555,7 @@ export default function AdminPortal({
       }
       return;
     }
-    if (!selectedCallKey || !callSummaryText) {
+    if (!selectedCallKey || !callSummaryText || !callTtsCacheKey) {
       setCallAudioError('No audio or summary available');
       return;
     }
@@ -540,9 +567,9 @@ export default function AdminPortal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: callSummaryText,
-          speaker: draftConfig.voiceId || 'simran_en_customer',
-          speed: Number(draftConfig.speed) || 1.0,
-          language: selectedCall?.language || 'Auto-detect'
+          speaker: effCallVoice,
+          speed: effCallSpeed,
+          language: effCallLang
         })
       });
       if (!res.ok) throw new Error(`TTS ${res.status}`);
@@ -552,7 +579,7 @@ export default function AdminPortal({
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-      callTtsCacheRef.current[selectedCallKey] = url;
+      callTtsCacheRef.current[callTtsCacheKey] = url;
       callPendingPlayRef.current = true;
       setCallGeneratedUrl(url);
     } catch {
@@ -1499,7 +1526,7 @@ export default function AdminPortal({
                         <button type="button" disabled={callLoadingAudio} onClick={handleToggleCallPlay} className="w-9 h-9 rounded-full bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white flex items-center justify-center shrink-0 cursor-pointer">
                           {callLoadingAudio ? <Loader2 className="w-4 h-4 animate-spin" /> : isPlayingCall ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                         </button>
-                        <svg viewBox="0 0 240 40" className={`flex-1 h-10 ${hasRealCallRecording ? 'cursor-pointer' : 'cursor-default'}`} onClick={(e) => {
+                        <svg viewBox="0 0 240 40" aria-label="Seek summary audio" className={`flex-1 h-10 ${Boolean(activeCallAudioSrc) && !callAudioError && ((Number.isFinite(callAudioDuration) && callAudioDuration > 0) || (Number(selectedCall?.duration_sec ?? selectedCall?.durationSec) || 0) > 0) ? 'cursor-pointer' : 'cursor-default'}`} onClick={(e) => {
                           const maxTr = (selectedCall.transcript || []).reduce((mx, l) => {
                             const m = String(l.time || l.timestamp || '').match(/(\d+):(\d{2})/);
                             return Math.max(mx, m ? Number(m[1]) * 60 + Number(m[2]) : 0, Number(l.sec) || 0);
@@ -1655,7 +1682,7 @@ export default function AdminPortal({
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="relative flex-1 max-w-xs">
                     <Search className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input type="text" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="Search order ID, customer, product..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#101217]/80 border border-white/10 text-[12.5px] text-white outline-none focus:border-purple-400/50" />
+                    <input id="admin-orders-search" name="adminOrdersSearch" type="text" value={orderSearch} onChange={(e) => setOrderSearch(e.target.value)} placeholder="Search order ID, customer, product..." className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#101217]/80 border border-white/10 text-[12.5px] text-white outline-none focus:border-purple-400/50" />
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {['All', 'Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((st) => (
