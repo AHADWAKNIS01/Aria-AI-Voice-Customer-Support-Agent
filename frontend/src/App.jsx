@@ -39,6 +39,8 @@ const ADMIN_EMAILS = String(import.meta.env.VITE_ADMIN_EMAILS || 'admin@gmail.co
 
 const isAdminUser = (u) => {
   if (!u) return false;
+  if (String(u?.app_metadata?.role || '').trim().toLowerCase() === 'admin') return true;
+  if (String(u?.role || '').trim().toLowerCase() === 'admin') return true;
   const em = String(u.email || '').trim().toLowerCase();
   return Boolean(em && ADMIN_EMAILS.includes(em));
 };

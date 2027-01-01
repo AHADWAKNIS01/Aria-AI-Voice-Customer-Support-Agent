@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from typing import Any
 
 KEYTERMS: list[str] = [
@@ -149,11 +150,18 @@ def clamp_speed(speed: Any) -> float:
 
 def normalize_lang_code(language: str | None) -> str:
     raw = (language or "").strip().lower()
-    if raw in ("hi", "hi-in", "hindi"):
+    if raw in ("hi", "hi-in", "hindi", "hinglish", "hi-en", "en-hi"):
         return "hi-IN"
     if raw in ("en", "en-in", "en-us", "en-gb", "english"):
         return "en-IN"
     return "en-IN"
+
+
+def resolve_tts_lang(configured_lang: str | None, text: str | None) -> str:
+    raw = (configured_lang or "").strip().lower()
+    if (not raw or raw in ("auto", "auto-detect") or raw not in ("hi", "hi-in", "hindi", "hinglish", "hi-en", "en-hi", "en", "en-in", "en-us", "en-gb", "english")) and re.search(r"[\u0900-\u097F]", text or ""):
+        return "hi-IN"
+    return normalize_lang_code(configured_lang)
 
 
 def _tone_instruction(tone: str) -> str:
@@ -239,6 +247,7 @@ Speak naturally for audio output — no markdown, no bullet lists, no emojis.
 - {_length_instruction(str(cfg.get("reply_length", "Short")), cfg.get("max_words"))}
 
 ### CRITICAL TTS SCRIPT RULE
+- When replying in Hindi or Hinglish, write Hindi words in Devanagari script and English words/order IDs/brand names in Latin script (avoid romanized Hindi like "aapka order").
 - Whenever outputting ANY Hindi words (in Hindi or Hinglish replies), you MUST write Hindi words in **Devanagari script** (e.g. `आपका order processing में है`, `जी बिल्कुल, मैं अभी check करती हूँ`).
 - NEVER write romanised Hinglish like "aapka order processing mein hai".
 - Keep brand names, product names, tracking codes, and order IDs in Latin script (e.g. `ORD-103`, `Aura Skincare`, `Vitamin C Serum`).{custom_block}

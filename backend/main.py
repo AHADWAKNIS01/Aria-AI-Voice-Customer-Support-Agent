@@ -24,7 +24,7 @@ from pydantic import BaseModel
 load_dotenv()
 
 import store
-from policies import build_system_prompt, clamp_speed, resolve_speaker
+from policies import build_system_prompt, clamp_speed, resolve_speaker, resolve_tts_lang
 from providers import call_llm, close_http_client, sarvam_stt, sarvam_tts
 from tools import TOOL_SCHEMAS, execute_tool
 
@@ -327,7 +327,7 @@ async def voice_turn(
     audio_base64: str | None = ""
     tts_error: str | None = None
     try:
-        audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=language)
+        audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=resolve_tts_lang(language, reply_text))
     except Exception as exc:
         audio_base64 = None
         tts_error = str(exc)[:180]
@@ -487,7 +487,7 @@ async def voice_turn_stream(
         audio_base64: str | None = ""
         tts_error: str | None = None
         try:
-            audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=language)
+            audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=resolve_tts_lang(language, reply_text))
         except Exception as exc:
             audio_base64 = None
             tts_error = str(exc)[:180]
@@ -524,7 +524,7 @@ async def tts_preview(req: TTSPreviewRequest) -> dict[str, Any]:
             req.text,
             speaker=resolve_speaker(req.speaker),
             speed=clamp_speed(req.speed),
-            language=req.language,
+            language=resolve_tts_lang(req.language, req.text),
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"TTS preview failed: {exc}") from exc
@@ -630,20 +630,29 @@ async def _require_admin(request: Request) -> None:
                     )
                 if res.status_code == 200:
                     user = res.json()
-                    role = (user.get("app_metadata") or {}).get("role")
+                    role = str((user.get("app_metadata") or {}).get("role") or "").strip().lower()
                     email = str(user.get("email") or "").strip().lower()
                     allowed_emails = {
                         e.strip().lower()
                         for e in os.getenv("ADMIN_EMAILS", "admin@gmail.com").split(",")
                         if e.strip()
                     }
-                    if email and email in allowed_emails:
+                    if (email and email in allowed_emails) or role == "admin":
                         return
+                    user_id = str(user.get("id") or "").strip()
+                    sb = store._get_supabase()
+                    if sb and user_id:
+                        try:
+                            prof = sb.table("profiles").select("role").eq("id", user_id).maybe_single().execute()
+                            if str((prof.data or {}).get("role") or "").strip().lower() == "admin":
+                                return
+                        except Exception as exc:
+                            logger.warning("Admin profile role check failed for %s: %s", user_id, exc)
                     raise HTTPException(status_code=403, detail="Admin access required")
             except HTTPException:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Admin auth verification failed: %s", exc)
 
     raise HTTPException(status_code=401, detail="Admin authentication required")
 
