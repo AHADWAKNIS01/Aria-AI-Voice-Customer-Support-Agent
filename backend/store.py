@@ -29,13 +29,31 @@ _CALL_COLUMNS = (
 SEED_ORDER_IDS = {"ORD-101", "ORD-102", "ORD-103", "ORD-104", "ORD-105", "ORD-106"}
 
 
+VALID_CALL_STATUSES = {"solved", "unresolved", "unverified", "incomplete"}
+
+
+def normalize_call_status(raw: Any) -> str:
+    s = str(raw or "").strip().lower()
+    if s in ("solved", "resolved", "completed"):
+        return "solved"
+    if s in ("unresolved", "handed_off", "handed off", "escalated", "transferred", "transfer"):
+        return "unresolved"
+    if s == "unverified":
+        return "unverified"
+    if s in ("incomplete", "ended by user", "silence timeout", "abandoned", "dropped"):
+        return "incomplete"
+    return "incomplete"
+
+
 def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
     return {k: order[k] for k in _ORDER_COLUMNS if k in order}
 
 
 def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
+    status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
     normalized = {
         **record,
+        "resolution_status": status_norm,
         "customer_name": record.get("customer_name") or record.get("name"),
         "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
         "action_items": record.get("action_items", record.get("actionItems", [])),
@@ -297,12 +315,14 @@ def reset_demo_data(reset_calls: bool = False) -> list[dict[str, Any]]:
 # ---------------- Calls ----------------
 
 def _filter_calls(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
+    def _norm(r: dict[str, Any]) -> dict[str, Any]:
+        st = normalize_call_status(r.get("resolution_status") or r.get("status"))
+        return {**r, "resolution_status": st, "status": st, "audio_url": r.get("audio_url")}
+
     if include_all:
-        return [{**r, "audio_url": r.get("audio_url")} for r in rows]
+        return [_norm(r) for r in rows]
     if user_id:
-        return [{**r, "audio_url": r.get("audio_url")} for r in rows if str(r.get("user_id") or "") == user_id]
-    if guest_session_id:
-        return [{**r, "audio_url": r.get("audio_url")} for r in rows if str(r.get("guest_session_id") or "") == guest_session_id]
+        return [_norm(r) for r in rows if str(r.get("user_id") or "") == user_id]
     return []
 
 
@@ -333,16 +353,19 @@ def list_calls(
 
 def save_call(record: dict[str, Any]) -> dict[str, Any]:
     call_id = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}")
+    status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
     saved = {
         **record,
         "call_id": call_id,
+        "resolution_status": status_norm,
+        "status": status_norm,
         "customer_name": record.get("customer_name") or record.get("name"),
         "audio_url": record.get("audio_url"),
         "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
         "action_items": record.get("action_items", record.get("actionItems", [])),
         "user_id": record.get("user_id"),
         "user_email": record.get("user_email"),
-        "guest_session_id": record.get("guest_session_id"),
+        "guest_session_id": None,
         "created_at": record.get("created_at") or datetime.now(timezone.utc).isoformat(),
     }
 

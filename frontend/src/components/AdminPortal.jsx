@@ -734,7 +734,8 @@ export default function AdminPortal({
       form.append('history', '[]');
       form.append('voice_settings', JSON.stringify(mapCfgToBackend(draftConfig)));
       form.append('text_override', p);
-      const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', body: form });
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', headers: authHeaders, body: form });
       if (!res.ok) throw new Error(`Backend returned ${res.status}`);
       const data = await res.json();
       setSimReply(data.reply_text || 'No reply text returned.');

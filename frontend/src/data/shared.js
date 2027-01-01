@@ -41,13 +41,40 @@ export const DEFAULT_AI_CONFIG = {
   closingScript: 'Thank you for choosing Aura Skincare! Wishing you a radiant day ahead.'
 };
 
+export const normalizeCallStatus = (raw) => {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'solved' || s === 'resolved' || s === 'completed') return 'solved';
+  if (s === 'unresolved' || s === 'handed_off' || s === 'handed off' || s === 'escalated' || s === 'transferred') return 'unresolved';
+  if (s === 'unverified') return 'unverified';
+  return 'incomplete';
+};
+
 export const computeCallMetrics = (calls = []) => {
   const list = Array.isArray(calls) ? calls : [];
   const total = list.length;
-  const resolved = list.filter((c) => c?.resolution_status === 'RESOLVED').length;
-  const handoffs = list.filter((c) => Boolean(c?.handed_off_to_human)).length;
-  const resolutionRate = total ? Math.round((resolved / total) * 100) : 0;
-  return { total, resolved, resolutionRate, handoffs };
+  let solved = 0;
+  let unresolved = 0;
+  let unverified = 0;
+  let incomplete = 0;
+  let handoffs = 0;
+  let positive = 0;
+  let neutral = 0;
+  let negative = 0;
+  for (const c of list) {
+    const st = normalizeCallStatus(c?.resolution_status || c?.status);
+    if (st === 'solved') solved += 1;
+    else if (st === 'unresolved') unresolved += 1;
+    else if (st === 'unverified') unverified += 1;
+    else incomplete += 1;
+    if (c?.handed_off_to_human) handoffs += 1;
+    const sent = String(c?.customer_sentiment ?? c?.sentiment ?? 'NEUTRAL').trim().toUpperCase();
+    if (sent === 'POSITIVE') positive += 1;
+    else if (sent === 'NEGATIVE' || sent === 'REVIEW' || sent === 'NEEDS REVIEW') negative += 1;
+    else neutral += 1;
+  }
+  const resolved = solved;
+  const resolutionRate = total ? Math.round((solved / total) * 100) : 0;
+  return { total, solved, resolved, unresolved, unverified, incomplete, resolutionRate, handoffs, positive, neutral, negative };
 };
 
 export const readAiConfig = () => {

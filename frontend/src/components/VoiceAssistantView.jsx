@@ -561,8 +561,9 @@ export default function VoiceAssistantView({
     }
   }, [playBase64Audio]);
 
-  const finalizeCall = useCallback(async ({ disposition, handoff = null, transcriptOverride = null }) => {
+  const finalizeCall = useCallback(async ({ disposition, handoff = null, transcriptOverride = null, finalStatus = null }) => {
     const code = callIdRef.current || `CALL-${Math.floor(1000 + Math.random() * 8999)}`;
+    try { window.__ariaSendWs?.({ type: 'call_end', call_id: code }); } catch {}
     const recordedBlob = await stopAndBuildRecording();
     stopAudioPipeline();
     setCallPhase(handoff ? 'transferred' : 'saved');
@@ -581,33 +582,36 @@ export default function VoiceAssistantView({
     callStartMsRef.current = 0;
 
     const userDisplayName = user?.name || (user?.email ? user.email.split('@')[0] : null);
-    const callerName = finalOrder?.customer_name || handoff?.customer || userDisplayName || 'Guest Caller';
+    const callerName = finalOrder?.customer_name || handoff?.customer || userDisplayName || 'Customer';
 
     const intentCode = inferIntent(finalTools, allText);
-    const resolutionStatus = handoff
-      ? 'HANDED_OFF'
-      : disposition === 'Cancelled Order' || finalTools.some((t) => t.name === 'cancel_order' && t.status === 200) || finalOrder
-      ? 'RESOLVED'
-      : disposition === 'Silence Timeout'
-      ? 'UNRESOLVED'
-      : 'RESOLVED';
+    const validStatuses = ['solved', 'unresolved', 'unverified', 'incomplete'];
+    const resolutionStatus = validStatuses.includes(finalStatus)
+      ? finalStatus
+      : handoff
+      ? 'unresolved'
+      : disposition === 'Cancelled Order'
+      ? 'solved'
+      : 'incomplete';
 
     const summaryRaw = handoff
       ? handoff.summary
+      : resolutionStatus === 'unverified'
+      ? 'Order verification failed 3 times. Call ended as unverified.'
       : finalTools.some((t) => t.name === 'cancel_order' && t.status === 200)
       ? `Customer asked to cancel ${finalOrder?.order_id || 'order'}. Order was in Processing, so it was cancelled.`
       : finalOrder
-      ? `Verified ${finalOrder.customer_name} (${finalOrder.order_id}). Status: ${finalOrder.status}.`
-      : `Call ended (${disposition}). Intent: ${intentCode}.`;
-    const summary = String(summaryRaw || '').trim() || `Call ended (${disposition}). Intent: ${intentCode}.`;
+      ? `Verified ${finalOrder.customer_name} (${finalOrder.order_id}). Status: ${finalOrder.status}. Outcome: ${resolutionStatus}.`
+      : `Call ended (${disposition}). Status: ${resolutionStatus}.`;
+    const summary = String(summaryRaw || '').trim() || `Call ended (${resolutionStatus}).`;
 
     const toolNames = [...new Set(finalTools.map((t) => t.name))];
     const actionItems = handoff
       ? [{ id: `${code}-1`, text: `Follow up: ${handoff.reason}`, done: false }]
       : [];
-    const guestSid = user?.id ? null : getGuestSessionId();
+    const guestSid = null;
 
-    // Structured schema matching Datastraw spec + existing UI display fields
+    // Structured schema matching strict 4-status contract
     const record = {
       call_id: code,
       customer_name: callerName,
@@ -621,7 +625,7 @@ export default function VoiceAssistantView({
       tools_used: toolNames,
       handed_off_to_human: Boolean(handoff),
       language: cfg.language,
-      customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
+      customer_sentiment: resolutionStatus === 'unverified' || handoff ? 'NEGATIVE' : resolutionStatus === 'solved' ? 'POSITIVE' : 'NEUTRAL',
       voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
       call_summary: summary,
       audio_url: null,
@@ -629,16 +633,16 @@ export default function VoiceAssistantView({
       id: code.toLowerCase(),
       callCode: code,
       name: callerName,
-      status: handoff ? 'Escalated' : 'Completed',
+      status: resolutionStatus,
       type: 'completed',
       durationSec: computedDurationSec,
       duration_sec: computedDurationSec,
       timestamp,
       isTicking: false,
       avatarType: 'initials',
-      aiStatus: handoff ? 'Flagged' : 'Summary',
-      sentiment: handoff ? 'Review' : 'Positive',
-      aiQualityScore: handoff ? 80 : 92,
+      aiStatus: handoff || resolutionStatus === 'unverified' ? 'Flagged' : 'Summary',
+      sentiment: resolutionStatus === 'unverified' || handoff ? 'Negative' : resolutionStatus === 'solved' ? 'Positive' : 'Neutral',
+      aiQualityScore: handoff ? 80 : resolutionStatus === 'unverified' ? 65 : 92,
       summary,
       toolsUsed: finalTools,
       actionItems,
@@ -766,8 +770,10 @@ export default function VoiceAssistantView({
     }
 
     try {
+      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/voice/turn`, {
         method: 'POST',
+        headers: authHeaders,
         body: form,
         signal: controller.signal
       });
@@ -846,7 +852,9 @@ export default function VoiceAssistantView({
       playBase64Audio(data.audio_base64, () => {
         if (!callActiveRef.current) return;
         if (data.end_call && data.handoff_card) {
-          finalizeCall({ disposition: 'Transferred to Human', handoff: data.handoff_card });
+          finalizeCall({ disposition: 'Transferred to Human', handoff: data.handoff_card, finalStatus: data.final_status || 'unresolved' });
+        } else if (data.end_call && data.final_status) {
+          finalizeCall({ disposition: data.final_status, finalStatus: data.final_status });
         } else {
           setStatus('Listening');
           resetSilenceClock(true);
@@ -1094,6 +1102,17 @@ export default function VoiceAssistantView({
     const initialLine = [{ time: '00:00', speaker: 'ARIA', text: greeting }];
     transcriptRef.current = initialLine;
     setTranscript(initialLine);
+    try {
+      window.__ariaSendWs?.({
+        type: 'call_start',
+        call_id: callIdRef.current,
+        user_id: user?.id || null,
+        user_email: user?.email || null,
+        customer_name: user?.name || user?.email || 'Customer',
+        language: mapVoiceSettings(aiConfigRef.current).language,
+        voice_settings: mapVoiceSettings(aiConfigRef.current)
+      });
+    } catch {}
     await startVadLoop();
     if (initialPrompt && !initialPromptSentRef.current) {
       initialPromptSentRef.current = true;

@@ -10,6 +10,15 @@ import store
 
 logger = logging.getLogger(__name__)
 
+_VERIFY_FAILS: dict[str, int] = {}
+MAX_VERIFY_ATTEMPTS = 3
+
+
+def clear_call_state(call_id: str) -> None:
+    if call_id:
+        _VERIFY_FAILS.pop(str(call_id).strip(), None)
+
+
 TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
@@ -58,6 +67,21 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "end_call",
+            "description": "End the support call ONLY after completing the 2-step closing check ('Is your query resolved?' -> 'Should we end the session?') or when the caller confirms ending unresolved.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "enum": ["solved", "unresolved"], "description": "Use 'solved' if query resolved and user agreed to end; 'unresolved' if still unsolved."},
+                    "summary": {"type": "string", "description": "Brief 1-sentence summary of the outcome."},
+                },
+                "required": ["status"],
+            },
+        },
+    },
 ]
 
 
@@ -86,7 +110,33 @@ def _extract_order_phone4(order: dict[str, Any]) -> str:
     return ""
 
 
-def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
+def _record_verify_fail(call_id: str, error_code: str, message: str) -> dict[str, Any]:
+    cid = str(call_id or "").strip()
+    fails = 1
+    if cid:
+        fails = _VERIFY_FAILS.get(cid, 0) + 1
+        _VERIFY_FAILS[cid] = fails
+    remaining = max(0, MAX_VERIFY_ATTEMPTS - fails)
+    result: dict[str, Any] = {
+        "verified": False,
+        "status_code": 403 if error_code == "VERIFICATION_FAILED" else 400,
+        "error": error_code,
+        "attempts_used": fails,
+        "attempts_remaining": remaining,
+        "message": message,
+    }
+    if cid and fails >= MAX_VERIFY_ATTEMPTS:
+        _VERIFY_FAILS.pop(cid, None)
+        result["end_call"] = True
+        result["final_status"] = "unverified"
+        result["message"] = (
+            "Verification failed 3 times. Politely tell the customer we could not verify their order "
+            "after 3 attempts and end the call now."
+        )
+    return result
+
+
+def get_order_details(order_id: str, phone_last4: str, call_id: str = "") -> dict[str, Any]:
     oid = _normalize_order_id(order_id)
     p4 = _normalize_phone4(phone_last4)
     if not oid or len(p4) != 4:
@@ -95,23 +145,20 @@ def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
             bool(oid),
             len(p4),
         )
-        return {
-            "verified": False,
-            "status_code": 400,
-            "error": "MISSING_OR_INVALID_INPUT",
-            "message": "Both order_id and exactly 4 phone digits are required.",
-        }
+        return _record_verify_fail(
+            call_id,
+            "MISSING_OR_INVALID_INPUT",
+            "Both order_id and exactly 4 phone digits are required.",
+        )
 
     order = store.get_order(oid)
     if not order:
         logger.warning("get_order_details 403: order_not_found (normalized_id=%s)", oid)
-        # Never leak whether the order exists or any details on mismatch
-        return {
-            "verified": False,
-            "status_code": 403,
-            "error": "VERIFICATION_FAILED",
-            "message": "Order ID and last 4 digits of the phone number do not match our records.",
-        }
+        return _record_verify_fail(
+            call_id,
+            "VERIFICATION_FAILED",
+            "Order ID and last 4 digits of the phone number do not match our records.",
+        )
 
     stored_p4 = _extract_order_phone4(order)
     if not stored_p4 or stored_p4 != p4:
@@ -121,13 +168,13 @@ def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
             oid,
             [k for k in ("phone_last4", "phone_last_4", "phone") if order.get(k) not in (None, "")],
         )
-        return {
-            "verified": False,
-            "status_code": 403,
-            "error": "VERIFICATION_FAILED",
-            "message": "Order ID and last 4 digits of the phone number do not match our records.",
-        }
+        return _record_verify_fail(
+            call_id,
+            "VERIFICATION_FAILED",
+            "Order ID and last 4 digits of the phone number do not match our records.",
+        )
 
+    clear_call_state(call_id)
     return {
         "verified": True,
         "status_code": 200,
@@ -146,14 +193,18 @@ def get_order_details(order_id: str, phone_last4: str) -> dict[str, Any]:
     }
 
 
-def cancel_order(order_id: str, phone_last4: str, confirmed: bool = False) -> dict[str, Any]:
-    check = get_order_details(order_id, phone_last4)
+def cancel_order(order_id: str, phone_last4: str, confirmed: bool = False, call_id: str = "") -> dict[str, Any]:
+    check = get_order_details(order_id, phone_last4, call_id=call_id)
     if not check.get("verified"):
         return {
             "cancelled": False,
             "status_code": check.get("status_code", 403),
             "error": check.get("error", "VERIFICATION_FAILED"),
-            "message": "Verification failed. Cannot cancel order without matching Order ID and last 4 phone digits.",
+            "attempts_used": check.get("attempts_used"),
+            "attempts_remaining": check.get("attempts_remaining"),
+            "end_call": bool(check.get("end_call")),
+            "final_status": check.get("final_status"),
+            "message": check.get("message") or "Verification failed. Cannot cancel order without matching Order ID and last 4 phone digits.",
         }
 
     if confirmed is not True:
@@ -205,9 +256,20 @@ def transfer_to_human(order_id: str = "", reason: str = "", summary: str = "") -
     }
 
 
-def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
+def end_call_tool(status: str = "solved", summary: str = "") -> dict[str, Any]:
+    norm = "solved" if str(status or "").strip().lower() == "solved" else "unresolved"
+    return {
+        "ended": True,
+        "status_code": 200,
+        "end_call": True,
+        "final_status": norm,
+        "summary": (summary or f"Call ended as {norm}.").strip(),
+    }
+
+
+def execute_tool(name: str, args: dict[str, Any], call_id: str = "") -> dict[str, Any]:
     if name == "get_order_details":
-        return get_order_details(str(args.get("order_id", "")), str(args.get("phone_last4", "")))
+        return get_order_details(str(args.get("order_id", "")), str(args.get("phone_last4", "")), call_id=call_id)
     if name == "cancel_order":
         raw_conf = args.get("confirmed", False)
         confirmed = raw_conf is True or str(raw_conf).lower() == "true"
@@ -215,11 +277,17 @@ def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             str(args.get("order_id", "")),
             str(args.get("phone_last4", "")),
             confirmed=confirmed,
+            call_id=call_id,
         )
     if name == "transfer_to_human":
         return transfer_to_human(
             str(args.get("order_id", "")),
             str(args.get("reason", "")),
+            str(args.get("summary", "")),
+        )
+    if name == "end_call":
+        return end_call_tool(
+            str(args.get("status", "solved")),
             str(args.get("summary", "")),
         )
     return {"error": "UNKNOWN_TOOL", "status_code": 400, "message": f"Unknown tool: {name}"}

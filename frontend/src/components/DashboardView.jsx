@@ -80,12 +80,9 @@ export default function DashboardView({
   const [activeModal, setActiveModal] = useState(null);
 
   const stats = useMemo(() => {
-    const { total: totalCalls, resolutionRate } = computeCallMetrics(calls);
-    if (totalCalls === 0) {
-      return { totalCalls: 0, talkTime: '00:00', resolutionRate: 0 };
-    }
+    const cm = computeCallMetrics(calls);
     const totalSeconds = calls.reduce((acc, c) => acc + (Number(c.durationSec ?? c.duration_sec) || 0), 0);
-    return { totalCalls, talkTime: formatTalkTime(totalSeconds), resolutionRate };
+    return { ...cm, talkTime: formatTalkTime(totalSeconds) };
   }, [calls]);
 
   const quickActions = [
@@ -142,41 +139,31 @@ export default function DashboardView({
           </div>
         </section>
 
-        {/* Right Stack: 3 KPI Cards */}
-        <div className="xl:col-span-5 flex flex-col gap-3">
-          {/* 3 KPI Stat Cards */}
-          <div className="grid grid-cols-3 gap-3 flex-1">
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
-              <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-teal-500/15 blur-xl" />
-              <div className="w-8 h-8 rounded-lg bg-teal-500/15 border border-teal-400/25 flex items-center justify-center text-[#5EEAD4]">
-                <Phone className="w-4 h-4" />
+        {/* Right Stack: Live DB KPI Cards */}
+        <div className="xl:col-span-5 flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 flex-1">
+            {[
+              { label: 'Total Calls', value: stats.total, color: 'text-[#5EEAD4]' },
+              { label: 'Solved', value: stats.solved, color: 'text-emerald-400' },
+              { label: 'Unresolved', value: stats.unresolved, color: 'text-amber-300' },
+              { label: 'Unverified', value: stats.unverified, color: 'text-rose-400' },
+              { label: 'Incomplete', value: stats.incomplete, color: 'text-[#9CA3AF]' },
+              { label: 'Talk Time', value: stats.talkTime, color: 'text-[#C084FC]' }
+            ].map((kpi) => (
+              <div key={kpi.label} className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3 flex flex-col justify-center">
+                <div className={`text-[20px] sm:text-[22px] font-semibold tabular-nums leading-none ${kpi.color}`}>
+                  {kpi.value}
+                </div>
+                <div className="text-[11px] text-[#9CA3AF] mt-1">{kpi.label}</div>
               </div>
-              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
-                {stats.totalCalls}
-              </div>
-              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Total Calls</div>
-            </div>
-
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
-              <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-purple-500/20 blur-xl" />
-              <div className="w-8 h-8 rounded-lg bg-purple-500/15 border border-purple-400/25 flex items-center justify-center text-[#C084FC]">
-                <Clock className="w-4 h-4" />
-              </div>
-              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
-                {stats.talkTime}
-              </div>
-              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Total Talk Time</div>
-            </div>
-
-            <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-4 relative overflow-hidden flex flex-col justify-center">
-              <div className="pointer-events-none absolute -bottom-6 -right-6 w-16 h-16 rounded-full bg-emerald-500/15 blur-xl" />
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/25 flex items-center justify-center text-emerald-400">
-                <Smile className="w-4 h-4" />
-              </div>
-              <div className="text-[24px] sm:text-[26px] font-semibold text-[#F3F4F6] tabular-nums mt-3 leading-none">
-                {stats.resolutionRate}%
-              </div>
-              <div className="text-[11.5px] text-[#9CA3AF] mt-1.5">Resolved</div>
+            ))}
+          </div>
+          <div className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl px-4 py-2.5 flex items-center justify-between gap-2 text-[11.5px]">
+            <span className="text-[#9CA3AF] flex items-center gap-1.5"><Smile className="w-3.5 h-3.5 text-[#5EEAD4]" />Sentiment</span>
+            <div className="flex items-center gap-3 tabular-nums font-medium">
+              <span className="text-emerald-300">+{stats.positive} Pos</span>
+              <span className="text-indigo-300">{stats.neutral} Neu</span>
+              <span className="text-rose-300">{stats.negative} Neg</span>
             </div>
           </div>
         </div>

@@ -327,6 +327,11 @@ export default function App() {
       }
       ws.onopen = () => {
         retryMs = 2000;
+        window.__ariaSendWs = (payload) => {
+          try {
+            if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+          } catch {}
+        };
         clearInterval(pingTimer);
         pingTimer = setInterval(() => {
           if (ws?.readyState === WebSocket.OPEN) ws.send('ping');
@@ -902,20 +907,27 @@ export default function App() {
           )}
 
           {activeNav === 'Voice Assistant' && (
-            <Suspense fallback={ROUTE_FALLBACK}>
-              <VoiceAssistantView
-                user={user}
-                orders={orders}
-                setOrders={handleSetOrders}
-                onSaveCall={handleSaveCall}
-                onNotify={(msg) => showToast(msg)}
-                autoStartSignal={autoStartSignal}
-                onClearAutoStart={() => setAutoStartSignal(null)}
-                initialCallContext={initialCallContext}
-                onClearInitialContext={() => setInitialCallContext(null)}
-                aiConfig={aiConfig}
-              />
-            </Suspense>
+            <ProtectedRoute
+              isReady={authReady}
+              isAllowed={Boolean(user)}
+              redirectTo="/login"
+              onRedirect={(path) => navigate(path, { replace: true })}
+            >
+              <Suspense fallback={ROUTE_FALLBACK}>
+                <VoiceAssistantView
+                  user={user}
+                  orders={orders}
+                  setOrders={handleSetOrders}
+                  onSaveCall={handleSaveCall}
+                  onNotify={(msg) => showToast(msg)}
+                  autoStartSignal={autoStartSignal}
+                  onClearAutoStart={() => setAutoStartSignal(null)}
+                  initialCallContext={initialCallContext}
+                  onClearInitialContext={() => setInitialCallContext(null)}
+                  aiConfig={aiConfig}
+                />
+              </Suspense>
+            </ProtectedRoute>
           )}
 
           {activeNav === 'Call History' && (
