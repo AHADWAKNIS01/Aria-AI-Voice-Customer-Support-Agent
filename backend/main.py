@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -57,6 +57,48 @@ class TTSPreviewRequest(BaseModel):
     speaker: str = "simran_en_customer"
     speed: float = 1.0
     language: str = "hi-IN"
+
+
+class _LiveHub:
+    def __init__(self) -> None:
+        self._clients: set[WebSocket] = set()
+
+    async def connect(self, ws: WebSocket) -> None:
+        await ws.accept()
+        self._clients.add(ws)
+
+    def disconnect(self, ws: WebSocket) -> None:
+        self._clients.discard(ws)
+
+    async def broadcast(self, topic: str) -> None:
+        if not self._clients:
+            return
+        payload = json.dumps({"type": topic, "ts": int(time.time() * 1000)})
+        dead: list[WebSocket] = []
+        for ws in list(self._clients):
+            try:
+                await ws.send_text(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            self._clients.discard(ws)
+
+
+_hub = _LiveHub()
+
+
+@app.websocket("/ws/updates")
+async def ws_updates(ws: WebSocket) -> None:
+    await _hub.connect(ws)
+    try:
+        while True:
+            await ws.receive_text()
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        _hub.disconnect(ws)
 
 
 @app.get("/api/health")
@@ -258,6 +300,7 @@ async def voice_turn(
                 })
 
                 if fn_name == "cancel_order" and result.get("cancelled") and result.get("order"):
+                    await _hub.broadcast("orders")
                     order_updates.append(result["order"])
                 if fn_name == "transfer_to_human" and result.get("handoff_card"):
                     handoff_card = result["handoff_card"]
@@ -406,6 +449,7 @@ async def voice_turn_stream(
                     step_handoff: dict[str, Any] | None = None
                     if fn_name == "cancel_order" and result.get("cancelled") and result.get("order"):
                         step_updates.append(result["order"])
+                        await _hub.broadcast("orders")
                     if fn_name == "transfer_to_human" and result.get("handoff_card"):
                         step_handoff = result["handoff_card"]
                         handoff_card = step_handoff
@@ -622,7 +666,9 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
         payload["user_email"] = None
         payload["guest_session_id"] = _extract_guest_session(request, order.get("guest_session_id"))
     try:
-        return store.upsert_order(payload)
+        saved_order = store.upsert_order(payload)
+        await _hub.broadcast("orders")
+        return saved_order
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -632,6 +678,9 @@ async def api_demo_reset(request: Request, reset_calls: bool = False) -> dict[st
     if reset_calls:
         await _require_admin(request)
     orders = store.reset_demo_data(reset_calls=reset_calls)
+    await _hub.broadcast("orders")
+    if reset_calls:
+        await _hub.broadcast("calls")
     return {"ok": True, "orders": orders, "calls_reset": reset_calls}
 
 
@@ -701,6 +750,7 @@ async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[
             audio_url = pub if isinstance(pub, str) else (pub.get("publicUrl") or pub.get("public_url") or "")
             if audio_url:
                 _set_audio_url(cid, audio_url)
+                await _hub.broadcast("calls")
                 return {"audio_url": audio_url}
             logger.warning("Supabase get_public_url returned empty for %s; falling back to local disk", cid)
         except Exception as exc:
@@ -713,6 +763,7 @@ async def upload_call_audio(call_id: str, file: UploadFile = File(...)) -> dict[
     target.write_bytes(audio_bytes)
     audio_url = f"/api/calls/{cid}/audio"
     _set_audio_url(cid, audio_url)
+    await _hub.broadcast("calls")
     return {"audio_url": audio_url}
 
 
@@ -742,7 +793,9 @@ async def api_post_call(record: dict[str, Any], request: Request) -> dict[str, A
         payload["user_id"] = None
         payload["user_email"] = None
         payload["guest_session_id"] = _extract_guest_session(request, record.get("guest_session_id"))
-    return store.save_call(payload)
+    saved_call = store.save_call(payload)
+    await _hub.broadcast("calls")
+    return saved_call
 
 
 @app.get("/api/settings")
@@ -753,4 +806,6 @@ def api_get_settings() -> dict[str, Any]:
 @app.put("/api/settings")
 async def api_put_settings(settings: dict[str, Any], request: Request) -> dict[str, Any]:
     await _require_admin(request)
-    return store.save_settings(settings)
+    saved_cfg = store.save_settings(settings)
+    await _hub.broadcast("settings")
+    return saved_cfg

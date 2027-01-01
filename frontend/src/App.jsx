@@ -231,6 +231,107 @@ export default function App() {
     return () => { active = false; };
   }, [user?.id, route]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Live WebSocket sync across tabs (topic-only pings → scoped REST refetch, zero PII on WS)
+  const latestUserRef = useRef(user);
+  const latestRouteRef = useRef(route);
+  useEffect(() => { latestUserRef.current = user; }, [user]);
+  useEffect(() => { latestRouteRef.current = route; }, [route]);
+
+  useEffect(() => {
+    const wsUrl = API_BASE
+      ? `${API_BASE.replace(/^http/i, 'ws')}/ws/updates`
+      : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws/updates`;
+    let ws = null;
+    let closed = false;
+    let retryMs = 2000;
+    let retryTimer = null;
+    let pingTimer = null;
+
+    const refetchTopic = async (topic) => {
+      try {
+        const curUser = latestUserRef.current;
+        const curRoute = latestRouteRef.current;
+        const adminScope = curRoute === 'admin' && isAdminUser(curUser) ? '?scope=admin' : '';
+        if (topic === 'orders') {
+          const headers = await getAuthHeaders();
+          const res = await fetch(`${API_BASE}/api/orders${adminScope}`, { headers });
+          if (res.ok) {
+            const data = await res.json();
+            setOrders(Array.isArray(data) && data.length > 0 ? mergeOrdersWithSeed(data) : mergeOrdersWithSeed([]));
+          }
+        } else if (topic === 'calls') {
+          const headers = await getAuthHeaders();
+          const res = await fetch(`${API_BASE}/api/calls${adminScope}`, { headers });
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data)) setCalls(data.map(rowToCall));
+          }
+        } else if (topic === 'settings') {
+          const res = await fetch(`${API_BASE}/api/settings`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data && typeof data === 'object') {
+              setAiConfig((prev) => ({
+                ...prev,
+                speed: data.speed != null ? Number(data.speed) : prev.speed,
+                tone: data.tone ?? prev.tone,
+                voiceId: data.voice ?? data.voiceId ?? prev.voiceId,
+                language: data.language ?? prev.language,
+                autoDetectLang: data.auto_detect_lang ?? data.autoDetectLang ?? (data.language === 'Auto-detect'),
+                replyLength: data.reply_length ?? data.replyLength ?? prev.replyLength,
+                customInstructions: data.custom_instructions ?? data.customInstructions ?? prev.customInstructions,
+                maxWords: data.max_words != null ? Number(data.max_words) : prev.maxWords
+              }));
+            }
+          }
+        }
+      } catch {
+        // Ignore transient offline errors during live refresh
+      }
+    };
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        retryMs = 2000;
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => {
+          if (ws?.readyState === WebSocket.OPEN) ws.send('ping');
+        }, 25000);
+      };
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg?.type === 'orders' || msg?.type === 'calls' || msg?.type === 'settings') {
+            refetchTopic(msg.type);
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        clearInterval(pingTimer);
+        if (closed) return;
+        retryTimer = setTimeout(connect, retryMs);
+        retryMs = Math.min(retryMs * 2, 10000);
+      };
+      ws.onerror = () => {
+        try { ws.close(); } catch {}
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(retryTimer);
+      clearInterval(pingTimer);
+      try { ws?.close(); } catch {}
+    };
+  }, []);
+
   // Load Supabase session + profile on mount and auth changes (settings come from Render /api/settings)
   const loadSupabaseData = async (authUser) => {
     if (!supabase || !authUser) return;
