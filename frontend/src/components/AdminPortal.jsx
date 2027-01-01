@@ -403,6 +403,8 @@ export default function AdminPortal({
     if (selectedCallIdProp) setSelectedCallId(selectedCallIdProp);
   }, [selectedCallIdProp]);
   const callAudioRef = useRef(null);
+  const callProbedSrcRef = useRef(null);
+  const callProbingRef = useRef(false);
   const callTtsCacheRef = useRef({});
   const callPendingPlayRef = useRef(false);
   const [callGeneratedUrl, setCallGeneratedUrl] = useState(null);
@@ -462,12 +464,36 @@ export default function AdminPortal({
     setCallAudioDuration(0);
     setCallAudioError('');
     callPendingPlayRef.current = false;
+    callProbedSrcRef.current = null;
+    callProbingRef.current = false;
     setCallGeneratedUrl(selectedCallKey ? callTtsCacheRef.current[selectedCallKey] || null : null);
     if (callAudioRef.current) {
       callAudioRef.current.pause();
       callAudioRef.current.currentTime = 0;
     }
   }, [selectedCallKey]);
+
+  const handleCallAudioMetadata = (el) => {
+    if (!el) return;
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setCallAudioDuration(el.duration);
+      return;
+    }
+    if (el.duration === Infinity && el.paused && callProbedSrcRef.current !== (el.currentSrc || activeCallAudioSrc)) {
+      callProbedSrcRef.current = el.currentSrc || activeCallAudioSrc;
+      callProbingRef.current = true;
+      const done = () => {
+        el.removeEventListener('timeupdate', done);
+        el.removeEventListener('durationchange', done);
+        if (Number.isFinite(el.duration) && el.duration > 0) setCallAudioDuration(el.duration);
+        try { el.currentTime = 0; } catch {}
+        callProbingRef.current = false;
+      };
+      el.addEventListener('timeupdate', done);
+      el.addEventListener('durationchange', done);
+      try { el.currentTime = 1e101; } catch { done(); }
+    }
+  };
 
   useEffect(() => {
     if (!callAudioRef.current) return;
@@ -1444,9 +1470,15 @@ export default function AdminPortal({
                         ref={callAudioRef}
                         src={activeCallAudioSrc}
                         preload="metadata"
-                        onLoadedMetadata={(e) => setCallAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
-                        onDurationChange={(e) => setCallAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
-                        onTimeUpdate={(e) => setCallPlaySec(e.currentTarget.currentTime || 0)}
+                        onLoadedMetadata={(e) => handleCallAudioMetadata(e.currentTarget)}
+                        onDurationChange={(e) => {
+                          if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                            setCallAudioDuration(e.currentTarget.duration);
+                          }
+                        }}
+                        onTimeUpdate={(e) => {
+                          if (!callProbingRef.current) setCallPlaySec(e.currentTarget.currentTime || 0);
+                        }}
                         onEnded={() => setIsPlayingCall(false)}
                         onError={() => {
                           setIsPlayingCall(false);
@@ -1466,35 +1498,72 @@ export default function AdminPortal({
                           {callLoadingAudio ? <Loader2 className="w-4 h-4 animate-spin" /> : isPlayingCall ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
                         </button>
                         <svg viewBox="0 0 240 40" className={`flex-1 h-10 ${hasRealCallRecording ? 'cursor-pointer' : 'cursor-default'}`} onClick={(e) => {
-                          if (!hasRealCallRecording || !callAudioRef.current) return;
+                          const maxTr = (selectedCall.transcript || []).reduce((mx, l) => {
+                            const m = String(l.time || l.timestamp || '').match(/(\d+):(\d{2})/);
+                            return Math.max(mx, m ? Number(m[1]) * 60 + Number(m[2]) : 0, Number(l.sec) || 0);
+                          }, 0);
+                          const total = Number.isFinite(callAudioDuration) && callAudioDuration > 0
+                            ? callAudioDuration
+                            : (Number(selectedCall?.duration_sec ?? selectedCall?.durationSec) || maxTr || 0);
+                          if (!activeCallAudioSrc || !callAudioRef.current || total <= 0) return;
                           const rect = e.currentTarget.getBoundingClientRect();
-                          const total = callAudioDuration || selectedCall.durationSec || 60;
                           const target = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)) * total;
                           callAudioRef.current.currentTime = target;
                           setCallPlaySec(target);
                         }}>
                           {Array.from({ length: 48 }).map((_, i) => {
                             const h = 8 + Math.abs(Math.sin(i * 0.55 + (selectedCall.durationSec || 60))) * 26;
-                            const total = Math.max(1, callAudioDuration || selectedCall.durationSec || 60);
+                            const total = Math.max(1, Number.isFinite(callAudioDuration) && callAudioDuration > 0 ? callAudioDuration : (Number(selectedCall?.duration_sec ?? selectedCall?.durationSec) || 60));
                             const played = Boolean(activeCallAudioSrc) && i / 48 <= callPlaySec / total;
                             return <rect key={i} x={i * 5} y={20 - h / 2} width="3" height={h} rx="1.5" fill={played ? '#5EEAD4' : 'rgba(168,85,247,0.45)'} />;
                           })}
                         </svg>
                       </div>
-                      <div className="flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
-                        <span>
-                          {callLoadingAudio
-                            ? 'Generating summary audio...'
-                            : callAudioError
-                            ? callAudioError
-                            : hasRealCallRecording
-                            ? `${formatSec(callPlaySec)} / ${formatSec(callAudioDuration || selectedCall.durationSec)}`
-                            : activeCallAudioSrc
-                            ? `Summary: ${formatSec(callPlaySec)} / ${formatSec(callAudioDuration)}`
-                            : 'Click play for summary audio'}
-                        </span>
-                        <button type="button" disabled={!activeCallAudioSrc} onClick={() => setCallPlaySpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : 1))} className="px-2 py-0.5 rounded bg-white/[0.08] disabled:opacity-40 text-white font-medium cursor-pointer disabled:cursor-not-allowed">{callPlaySpeed}x</button>
-                      </div>
+                      {(() => {
+                        const maxTr = (selectedCall.transcript || []).reduce((mx, l) => {
+                          const m = String(l.time || l.timestamp || '').match(/(\d+):(\d{2})/);
+                          return Math.max(mx, m ? Number(m[1]) * 60 + Number(m[2]) : 0, Number(l.sec) || 0);
+                        }, 0);
+                        const effDur = Number.isFinite(callAudioDuration) && callAudioDuration > 0
+                          ? callAudioDuration
+                          : (Number(selectedCall?.duration_sec ?? selectedCall?.durationSec) || maxTr || 0);
+                        const seekTo = (val) => {
+                          if (!callAudioRef.current || !activeCallAudioSrc || effDur <= 0) return;
+                          const next = Math.max(0, Math.min(effDur, Number(val) || 0));
+                          callAudioRef.current.currentTime = next;
+                          setCallPlaySec(next);
+                        };
+                        return (
+                          <>
+                            <input
+                              type="range"
+                              min={0}
+                              max={effDur || 1}
+                              step={0.1}
+                              value={Math.min(callPlaySec, effDur || 1)}
+                              disabled={effDur <= 0 || !activeCallAudioSrc || Boolean(callAudioError)}
+                              onInput={(e) => seekTo(e.currentTarget.value)}
+                              onChange={(e) => seekTo(e.currentTarget.value)}
+                              className="w-full h-1.5 accent-purple-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              aria-label="Seek call recording"
+                            />
+                            <div className="flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
+                              <span>
+                                {callLoadingAudio
+                                  ? 'Generating summary audio...'
+                                  : callAudioError
+                                  ? callAudioError
+                                  : hasRealCallRecording
+                                  ? `${formatSec(callPlaySec)} / ${effDur > 0 ? formatSec(effDur) : '--:--'}`
+                                  : activeCallAudioSrc
+                                  ? `Summary: ${formatSec(callPlaySec)} / ${effDur > 0 ? formatSec(effDur) : '--:--'}`
+                                  : 'Click play for summary audio'}
+                              </span>
+                              <button type="button" disabled={!activeCallAudioSrc} onClick={() => setCallPlaySpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : 1))} className="px-2 py-0.5 rounded bg-white/[0.08] disabled:opacity-40 text-white font-medium cursor-pointer disabled:cursor-not-allowed">{callPlaySpeed}x</button>
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
 
                     <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">

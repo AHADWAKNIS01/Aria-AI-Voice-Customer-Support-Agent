@@ -48,6 +48,7 @@ app.add_middleware(
     allow_credentials=not allow_wildcard,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Accept-Ranges", "Content-Range", "Content-Length"],
 )
 
 

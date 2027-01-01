@@ -150,6 +150,8 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
   const audioRef = useRef(null);
   const ttsCacheRef = useRef({});
   const pendingPlayRef = useRef(false);
+  const probedSrcRef = useRef(null);
+  const probingRef = useRef(false);
   const [generatedUrl, setGeneratedUrl] = useState(null);
   const [loadingAudio, setLoadingAudio] = useState(false);
   const [audioError, setAudioError] = useState(null);
@@ -232,8 +234,15 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
   }, [selectedCall]);
   const canPlay = Boolean(storedAudioSrc || playableText);
   const speed = SPEEDS[speedIdx];
-  const hasAudioDuration = Number.isFinite(audioDuration) && audioDuration > 0;
-  const totalSec = hasAudioDuration ? audioDuration : 0;
+  const maxTranscriptSec = useMemo(() => {
+    const turns = Array.isArray(selectedCall?.transcript) ? selectedCall.transcript : [];
+    return turns.reduce((mx, line) => Math.max(mx, parseTimeToSec(line.time || line.timestamp), Number(line.sec) || 0), 0);
+  }, [selectedCall]);
+  const effectiveDuration = Number.isFinite(audioDuration) && audioDuration > 0
+    ? audioDuration
+    : (Number(selectedCall?.duration_sec ?? selectedCall?.durationSec) || maxTranscriptSec || 0);
+  const hasAudioDuration = effectiveDuration > 0;
+  const totalSec = effectiveDuration;
 
   // Reset playback when switching selected call
   useEffect(() => {
@@ -242,12 +251,36 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     setAudioDuration(0);
     setAudioError(null);
     pendingPlayRef.current = false;
+    probedSrcRef.current = null;
+    probingRef.current = false;
     setGeneratedUrl(selectedKey ? ttsCacheRef.current[selectedKey] || null : null);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
   }, [selectedKey]);
+
+  const handleAudioMetadata = (el) => {
+    if (!el) return;
+    if (Number.isFinite(el.duration) && el.duration > 0) {
+      setAudioDuration(el.duration);
+      return;
+    }
+    if (el.duration === Infinity && el.paused && probedSrcRef.current !== (el.currentSrc || audioSrc)) {
+      probedSrcRef.current = el.currentSrc || audioSrc;
+      probingRef.current = true;
+      const done = () => {
+        el.removeEventListener('timeupdate', done);
+        el.removeEventListener('durationchange', done);
+        if (Number.isFinite(el.duration) && el.duration > 0) setAudioDuration(el.duration);
+        try { el.currentTime = 0; } catch {}
+        probingRef.current = false;
+      };
+      el.addEventListener('timeupdate', done);
+      el.addEventListener('durationchange', done);
+      try { el.currentTime = 1e101; } catch { done(); }
+    }
+  };
 
   useEffect(() => {
     if (!audioRef.current) return;
@@ -354,13 +387,18 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     }
   };
 
-  const handleScrub = (e) => {
-    if (!audioSrc || !audioRef.current || !hasAudioDuration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const target = ratio * totalSec;
+  const handleSeek = (nextTime) => {
+    if (!audioSrc || !audioRef.current || effectiveDuration <= 0) return;
+    const target = Math.max(0, Math.min(effectiveDuration, Number(nextTime) || 0));
     audioRef.current.currentTime = target;
     setCurrentSec(target);
+  };
+
+  const handleScrub = (e) => {
+    if (!audioSrc || !audioRef.current || effectiveDuration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    handleSeek(ratio * effectiveDuration);
   };
 
   const progressRatio = hasAudioDuration ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0;
@@ -550,9 +588,15 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
                   ref={audioRef}
                   src={audioSrc}
                   preload="metadata"
-                  onLoadedMetadata={(e) => setAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
-                  onDurationChange={(e) => setAudioDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
-                  onTimeUpdate={(e) => setCurrentSec(e.currentTarget.currentTime || 0)}
+                  onLoadedMetadata={(e) => handleAudioMetadata(e.currentTarget)}
+                  onDurationChange={(e) => {
+                    if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                      setAudioDuration(e.currentTarget.duration);
+                    }
+                  }}
+                  onTimeUpdate={(e) => {
+                    if (!probingRef.current) setCurrentSec(e.currentTarget.currentTime || 0);
+                  }}
                   onEnded={() => setIsPlaying(false)}
                   onError={() => {
                     setIsPlaying(false);
@@ -615,21 +659,22 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
                     </div>
 
                     {/* Scrubber Bar */}
-                    <div
-                      onClick={handleScrub}
-                      className="mt-1.5 h-1 rounded-full bg-white/[0.12] relative cursor-pointer"
-                    >
-                      <div
-                        style={{ width: `${audioError ? 0 : progressRatio * 100}%` }}
-                        className="h-full rounded-full bg-gradient-to-r from-purple-500 to-[#2DD4BF] relative"
-                      >
-                        <span className="w-2.5 h-2.5 rounded-full bg-purple-200 shadow-[0_0_8px_#A855F7] absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2" />
-                      </div>
-                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={effectiveDuration || 1}
+                      step={0.1}
+                      value={Math.min(currentSec, effectiveDuration || 1)}
+                      disabled={effectiveDuration <= 0 || !audioSrc || Boolean(audioError)}
+                      onInput={(e) => handleSeek(e.currentTarget.value)}
+                      onChange={(e) => handleSeek(e.currentTarget.value)}
+                      className="mt-1.5 w-full h-1.5 accent-purple-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      aria-label="Seek recording"
+                    />
 
                     <div className="mt-2 flex items-center justify-between text-[11px] text-[#9CA3AF] tabular-nums">
                       <span>
-                        {audioError ? 'Recording failed to load' : `${formatTime(currentSec)} / ${hasAudioDuration ? formatTime(totalSec) : '--:--'}`}
+                        {audioError ? 'Recording failed to load' : `${formatTime(currentSec)} / ${effectiveDuration > 0 ? formatTime(effectiveDuration) : '--:--'}`}
                       </span>
                       <div className="flex items-center gap-2.5">
                         <button
