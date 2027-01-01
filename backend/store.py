@@ -46,8 +46,15 @@ def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
     return {k: normalized[k] for k in _CALL_COLUMNS if k in normalized}
 
 
-def _to_settings_row(merged: dict[str, Any]) -> dict[str, Any]:
-    return {
+_CORE_SETTINGS_KEYS = {
+    "id", "speed", "tone", "voice", "voice_id", "voiceId", "language",
+    "reply_length", "replyLength", "custom_instructions", "customInstructions",
+    "storage_warning", "extra_settings",
+}
+
+
+def _to_settings_row(merged: dict[str, Any], include_extra: bool = True) -> dict[str, Any]:
+    row: dict[str, Any] = {
         "id": 1,
         "speed": merged["speed"],
         "tone": merged["tone"],
@@ -56,6 +63,21 @@ def _to_settings_row(merged: dict[str, Any]) -> dict[str, Any]:
         "reply_length": merged.get("reply_length", merged.get("replyLength", DEFAULT_SETTINGS["reply_length"])),
         "custom_instructions": merged.get("custom_instructions", merged.get("customInstructions", "")),
     }
+    if include_extra:
+        row["extra_settings"] = {k: v for k, v in merged.items() if k not in _CORE_SETTINGS_KEYS}
+    return row
+
+
+def _parse_extra_settings(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception as exc:
+            logger.warning("Failed to parse ai_config.extra_settings JSON: %s", exc)
+    return {}
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 STORE_FILE = DATA_DIR / "store.json"
@@ -352,8 +374,11 @@ def get_settings() -> dict[str, Any]:
             res = sb.table("ai_config").select("*").eq("id", 1).execute()
             if res.data:
                 row = res.data[0]
+                extra = _parse_extra_settings(row.get("extra_settings"))
                 return {
+                    **DEFAULT_SETTINGS,
                     **local_cfg,
+                    **extra,
                     "speed": float(row.get("speed", local_cfg["speed"])),
                     "tone": row.get("tone", local_cfg["tone"]),
                     "voice": row.get("voice_id", row.get("voice", local_cfg["voice"])),
@@ -377,10 +402,18 @@ def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
     sb = _get_supabase()
     if sb:
         try:
-            sb.table("ai_config").upsert(_to_settings_row(merged), on_conflict="id").execute()
+            sb.table("ai_config").upsert(_to_settings_row(merged, include_extra=True), on_conflict="id").execute()
         except Exception as exc:
-            sb_error = str(exc)
-            logger.warning("Supabase save_settings failed; saved to local JSON fallback: %s", exc)
+            if "extra_settings" in str(exc).lower():
+                logger.warning("ai_config.extra_settings column missing; falling back to 6 core columns: %s", exc)
+                try:
+                    sb.table("ai_config").upsert(_to_settings_row(merged, include_extra=False), on_conflict="id").execute()
+                except Exception as exc2:
+                    sb_error = str(exc2)
+                    logger.warning("Supabase save_settings (6-column fallback) failed; saved to local JSON: %s", exc2)
+            else:
+                sb_error = str(exc)
+                logger.warning("Supabase save_settings failed; saved to local JSON fallback: %s", exc)
 
     with _LOCK:
         data = _read_local()

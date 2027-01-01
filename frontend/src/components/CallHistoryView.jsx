@@ -232,6 +232,12 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     const firstAi = (selectedCall.transcript || []).find((l) => /ai|aria/i.test(l.speaker || ''));
     return String(firstAi?.text || '').trim().slice(0, 480);
   }, [selectedCall]);
+  const effVoice = aiConfig?.voiceId || aiConfig?.voice || 'simran_en_customer';
+  const effSpeed = Math.max(0.7, Math.min(1.3, Number(aiConfig?.speed) || 1.0));
+  const effTone = aiConfig?.tone || 'Friendly';
+  const effLang = selectedCall?.language || aiConfig?.language || 'en-IN';
+  const voiceKey = `${effVoice}|${effSpeed}|${effTone}|${aiConfig?.language || 'en-IN'}`;
+  const ttsCacheKey = selectedKey && playableText ? `${selectedKey}|${voiceKey}|${playableText}` : null;
   const canPlay = Boolean(storedAudioSrc || playableText);
   const speed = SPEEDS[speedIdx];
   const maxTranscriptSec = useMemo(() => {
@@ -244,6 +250,26 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
   const hasAudioDuration = effectiveDuration > 0;
   const totalSec = effectiveDuration;
 
+  // Invalidate cached summary TTS blobs when voice/speed/tone/language changes
+  useEffect(() => {
+    const oldUrls = Object.values(ttsCacheRef.current);
+    ttsCacheRef.current = {};
+    oldUrls.forEach((u) => {
+      try { URL.revokeObjectURL(u); } catch {}
+    });
+    if (!storedAudioSrc) {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setIsPlaying(false);
+      setCurrentSec(0);
+      setAudioDuration(0);
+      setGeneratedUrl(null);
+      pendingPlayRef.current = false;
+    }
+  }, [voiceKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Reset playback when switching selected call
   useEffect(() => {
     setIsPlaying(false);
@@ -253,12 +279,12 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     pendingPlayRef.current = false;
     probedSrcRef.current = null;
     probingRef.current = false;
-    setGeneratedUrl(selectedKey ? ttsCacheRef.current[selectedKey] || null : null);
+    setGeneratedUrl(ttsCacheKey ? ttsCacheRef.current[ttsCacheKey] || null : null);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
-  }, [selectedKey]);
+  }, [selectedKey, ttsCacheKey]);
 
   const handleAudioMetadata = (el) => {
     if (!el) return;
@@ -356,7 +382,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
       }
       return;
     }
-    if (!selectedKey || !playableText) return;
+    if (!selectedKey || !playableText || !ttsCacheKey) return;
     setLoadingAudio(true);
     setAudioError(null);
     try {
@@ -365,9 +391,9 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: playableText,
-          speaker: aiConfig?.voiceId || aiConfig?.voice || 'simran_en_customer',
-          speed: Math.max(0.7, Math.min(1.3, Number(aiConfig?.speed) || 1.0)),
-          language: selectedCall?.language || aiConfig?.language || 'en-IN'
+          speaker: effVoice,
+          speed: effSpeed,
+          language: effLang
         })
       });
       if (!res.ok) throw new Error(`TTS ${res.status}`);
@@ -377,7 +403,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
-      ttsCacheRef.current[selectedKey] = url;
+      ttsCacheRef.current[ttsCacheKey] = url;
       pendingPlayRef.current = true;
       setGeneratedUrl(url);
     } catch {
