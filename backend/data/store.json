@@ -84,6 +84,282 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-1A2D4F3E4E2-46CC",
+      "call_code": "CALL-1A2D4F3E4E2-46CC",
+      "id": "call-1a2d4f3e4e2-46cc",
+      "customer_name": "Guest Caller",
+      "name": "Guest Caller",
+      "customer_intent": "ORDER_STATUS",
+      "order_id": "ORD-102",
+      "customer_verified": true,
+      "resolution_status": "INCOMPLETE",
+      "status": "INCOMPLETE",
+      "tools_used": [
+        "get_order_details"
+      ],
+      "handed_off_to_human": false,
+      "language": "Auto-detect",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced",
+        "voice": "elena-warm",
+        "voice_name": "Elena"
+      },
+      "call_summary": "Verified Rahul Verma (ORD-102). Status: Delivered. Outcome: incomplete.",
+      "summary": null,
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-1A2D4F3E4E2-46CC.webm",
+      "duration_sec": 117,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Elena. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:16",
+          "speaker": "Customer",
+          "text": "ORD-101 and 4321 phone number is.",
+          "latency": null
+        },
+        {
+          "time": "00:16",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:16",
+          "speaker": "AI",
+          "text": "Sorry, I couldn't process that right now. Could you please repeat?",
+          "latency": {
+            "stt_ms": 207,
+            "llm_ms": 3794,
+            "tts_ms": 606,
+            "first_audio_ms": 5596,
+            "total_ms": 5599
+          }
+        },
+        {
+          "time": "00:32",
+          "speaker": "Customer",
+          "text": "Order ID is 101 and phone number is 4321.",
+          "latency": null
+        },
+        {
+          "time": "00:32",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"101\",\"phone_last4\":\"4321\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "00:32",
+          "speaker": "AI",
+          "text": "Sorry, I couldn't process that right now. Could you please repeat?",
+          "latency": {
+            "stt_ms": 544,
+            "llm_ms": 3531,
+            "tts_ms": 596,
+            "first_audio_ms": 5576,
+            "total_ms": 5578
+          }
+        },
+        {
+          "time": "00:48",
+          "speaker": "Customer",
+          "text": "ORD-102.",
+          "latency": null
+        },
+        {
+          "time": "00:48",
+          "speaker": "AI",
+          "text": "Sorry, I couldn't process that right now. Could you please repeat?",
+          "latency": {
+            "stt_ms": 149,
+            "llm_ms": 1946,
+            "tts_ms": 611,
+            "first_audio_ms": 3672,
+            "total_ms": 3676
+          }
+        },
+        {
+          "time": "01:04",
+          "speaker": "Customer",
+          "text": "Order ID is 102 and phone number last digits are 8890.",
+          "latency": null
+        },
+        {
+          "time": "01:04",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"102\",\"phone_last4\":\"8890\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "01:04",
+          "speaker": "AI",
+          "text": "Sorry, I couldn't process that right now. Could you please repeat?",
+          "latency": {
+            "stt_ms": 253,
+            "llm_ms": 3084,
+            "tts_ms": 644,
+            "first_audio_ms": 4309,
+            "total_ms": 4311
+          }
+        },
+        {
+          "time": "01:28",
+          "speaker": "Customer",
+          "text": "Okay, let's end the session.",
+          "latency": null
+        },
+        {
+          "time": "01:28",
+          "speaker": "AI",
+          "text": "Sorry, I couldn't process that right now. Could you please repeat?",
+          "latency": {
+            "stt_ms": 206,
+            "llm_ms": 1011,
+            "tts_ms": 638,
+            "first_audio_ms": 2881,
+            "total_ms": 2883
+          }
+        },
+        {
+          "time": "01:42",
+          "speaker": "AI",
+          "text": "Are you still there? क्या आप अभी भी line पर हैं?",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:54",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:55",
+          "speaker": "AI",
+          "text": "I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!",
+          "latency": null
+        },
+        {
+          "time": "01:57",
+          "speaker": "AI",
+          "text": "Thank you for calling Aura Skincare! Have a wonderful day.",
+          "latency": null
+        }
+      ],
+      "action_items": [],
+      "user_id": null,
+      "user_email": null,
+      "guest_session_id": null,
+      "created_at": "2027-01-02T05:53:30.027991+00:00"
+    },
+    {
       "call_id": "CALL-MYDYDK9P-78CE",
       "customer_name": "ahad",
       "customer_intent": "ORDER_STATUS",
@@ -1448,5 +1724,31 @@
     "verification_script": "Please share your order ID and last four digits of your registered phone number.",
     "cancel_script": "I've verified order {order_id} is still Processing. Please say yes to confirm cancelling {order_id}.",
     "closing_script": "Thank you for choosing Aura Skincare! Wishing you a radiant day ahead."
-  }
+  },
+  "audit_logs": [
+    {
+      "id": "aud-1798869424791",
+      "version": "v2.17",
+      "author_id": null,
+      "author": "Manager",
+      "summary": "Published Priya Bilingual (1.00x), Luxury Concierge, Auto-detect, Balanced · saved live.",
+      "created_at": "2027-01-02T05:57:04.792757+00:00"
+    },
+    {
+      "id": "aud-1798869417198",
+      "version": "v2.16",
+      "author_id": null,
+      "author": "Manager",
+      "summary": "Published Priya Bilingual (1.00x), Luxury Concierge, Auto-detect, Balanced · saved live.",
+      "created_at": "2027-01-02T05:56:57.208075+00:00"
+    },
+    {
+      "id": "aud-1798869412746",
+      "version": "v2.15",
+      "author_id": null,
+      "author": "Manager",
+      "summary": "Published Elena Warm (1.00x), Luxury Concierge, en-IN, Balanced · saved live.",
+      "created_at": "2027-01-02T05:56:52.758281+00:00"
+    }
+  ]
 }

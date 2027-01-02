@@ -1213,13 +1213,13 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
                 audio_bytes,
                 {"content-type": "audio/webm", "upsert": "true"},
             )
-            pub = sb.storage.from_("call-recordings").get_public_url(path_key)
-            audio_url = pub if isinstance(pub, str) else (pub.get("publicUrl") or pub.get("public_url") or "")
-            if audio_url:
-                _set_audio_url(cid, audio_url)
+            storage_ref = f"storage:{path_key}"
+            signed_url = store.resolve_recording_url(storage_ref)
+            if signed_url and signed_url.startswith(("http://", "https://")):
+                _set_audio_url(cid, storage_ref)
                 await _hub.broadcast("calls")
-                return {"audio_url": audio_url}
-            logger.warning("Supabase get_public_url returned empty for %s; falling back to local disk", cid)
+                return {"audio_url": signed_url, "storage_path": path_key}
+            logger.warning("Supabase create_signed_url returned empty for %s; falling back to local disk", cid)
         except Exception as exc:
             logger.warning("Supabase storage upload failed for %s; falling back to local disk: %s", cid, exc)
 

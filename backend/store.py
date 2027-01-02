@@ -358,10 +358,46 @@ def reset_demo_data() -> list[dict[str, Any]]:
 
 # ---------------- Calls ----------------
 
+_PUBLIC_BUCKET_MARKER = "/storage/v1/object/public/call-recordings/"
+_SIGNED_URL_TTL_SEC = 3600
+
+
+def resolve_recording_url(raw_audio_url: Any) -> str | None:
+    """Return a 1-hour signed URL for private storage paths and legacy public bucket URLs."""
+    raw = str(raw_audio_url or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("/api/"):
+        return raw
+    storage_path: str | None = None
+    if raw.startswith("storage:"):
+        storage_path = raw[len("storage:"):].lstrip("/")
+    elif _PUBLIC_BUCKET_MARKER in raw:
+        storage_path = raw.split(_PUBLIC_BUCKET_MARKER, 1)[1].split("?", 1)[0].lstrip("/")
+    elif not raw.startswith(("http://", "https://", "blob:", "data:")):
+        storage_path = raw.lstrip("/")
+    if not storage_path:
+        return raw
+    sb = _get_supabase()
+    if not sb:
+        return raw
+    try:
+        res = sb.storage.from_("call-recordings").create_signed_url(storage_path, _SIGNED_URL_TTL_SEC)
+        if isinstance(res, dict):
+            signed = res.get("signedURL") or res.get("signedUrl") or res.get("signed_url")
+            if signed:
+                return str(signed)
+        elif isinstance(res, str) and res:
+            return res
+    except Exception as exc:
+        logger.warning("Failed to sign recording URL path=%s error=%s", storage_path, type(exc).__name__)
+    return raw
+
+
 def _filter_calls(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
     def _norm(r: dict[str, Any]) -> dict[str, Any]:
         st = normalize_call_status(r.get("resolution_status") or r.get("status"))
-        return {**r, "resolution_status": st, "status": st, "audio_url": r.get("audio_url")}
+        return {**r, "resolution_status": st, "status": st, "audio_url": resolve_recording_url(r.get("audio_url"))}
 
     if include_all:
         return [_norm(r) for r in rows]
