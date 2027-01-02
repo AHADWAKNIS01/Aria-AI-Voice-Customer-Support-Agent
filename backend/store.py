@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from policies import DEFAULT_SETTINGS, get_seed_orders
+from policies import DEFAULT_SETTINGS, get_seed_orders, normalize_tone, normalize_voice_id
 
 logger = logging.getLogger(__name__)
 
@@ -29,20 +29,20 @@ _CALL_COLUMNS = (
 SEED_ORDER_IDS = {"ORD-101", "ORD-102", "ORD-103", "ORD-104", "ORD-105", "ORD-106"}
 
 
-VALID_CALL_STATUSES = {"solved", "unresolved", "unverified", "incomplete"}
+VALID_CALL_STATUSES = {"RESOLVED", "UNRESOLVED", "UNVERIFIED", "INCOMPLETE"}
 
 
 def normalize_call_status(raw: Any) -> str:
     s = str(raw or "").strip().lower()
     if s in ("solved", "resolved", "completed"):
-        return "solved"
+        return "RESOLVED"
     if s in ("unresolved", "handed_off", "handed off", "escalated", "transferred", "transfer"):
-        return "unresolved"
+        return "UNRESOLVED"
     if s == "unverified":
-        return "unverified"
+        return "UNVERIFIED"
     if s in ("incomplete", "ended by user", "silence timeout", "abandoned", "dropped"):
-        return "incomplete"
-    return "incomplete"
+        return "INCOMPLETE"
+    return "INCOMPLETE"
 
 
 def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
@@ -328,25 +328,32 @@ def update_order_status(order_id: str, status: str, notes: str | None = None) ->
     return None
 
 
-def reset_demo_data(reset_calls: bool = False) -> list[dict[str, Any]]:
+def reset_demo_data() -> list[dict[str, Any]]:
+    """Upsert ONLY ORD-101..ORD-106 back to assignment defaults. Never delete calls or other orders."""
     seed = get_seed_orders()
     sb = _get_supabase()
     if sb:
         try:
-            sb.table("orders").delete().neq("order_id", "").execute()
-            sb.table("orders").insert(seed).execute()
-            if reset_calls:
-                sb.table("calls").delete().neq("call_id", "").execute()
+            sb.table("orders").upsert([_to_order_row(o) for o in seed], on_conflict="order_id").execute()
+            res = sb.table("orders").select("*").order("order_id").execute()
+            return _filter_orders(res.data or [], None, None, include_all=True, merge_seeds=False)
         except Exception as exc:
-            logger.warning("Supabase reset_demo_data failed; falling back to local JSON: %s", exc)
+            err_code = getattr(exc, "code", None)
+            err_msg = getattr(exc, "message", None) or str(exc)
+            logger.error("Supabase reset_demo_data failed code=%s message=%s", err_code, err_msg)
+            raise RuntimeError("Couldn't reset demo orders") from exc
+
+    if _orders_db_configured():
+        raise RuntimeError("Supabase is unavailable; couldn't reset demo orders")
 
     with _LOCK:
         data = _read_local()
-        data["orders"] = seed
-        if reset_calls:
-            data["calls"] = []
+        by_id = {str(o.get("order_id", "")).upper(): o for o in data.get("orders", [])}
+        for s in seed:
+            by_id[s["order_id"].upper()] = s
+        data["orders"] = sorted(by_id.values(), key=lambda x: str(x.get("order_id", "")))
         _write_local(data)
-    return seed
+    return data["orders"]
 
 
 # ---------------- Calls ----------------
@@ -392,7 +399,6 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
     call_id = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}").strip()
     call_code = str(record.get("call_code") or record.get("callCode") or call_id).strip() or call_id
     status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
-    cname = str(record.get("customer_name") or record.get("name") or "Customer").strip() or "Customer"
     is_verified = bool(record.get("customer_verified"))
     clean_order_id = _normalize_call_order_id(record.get("order_id"), is_verified)
     saved = {
@@ -400,8 +406,8 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
         "id": str(record.get("id") or call_id.lower()),
         "call_id": call_id,
         "call_code": call_code,
-        "name": cname,
-        "customer_name": cname,
+        "name": "Guest Caller",
+        "customer_name": "Guest Caller",
         "order_id": clean_order_id,
         "customer_verified": is_verified,
         "resolution_status": status_norm,
@@ -412,8 +418,8 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
         "tools_used": record.get("tools_used", record.get("toolsUsed")) or [],
         "transcript": record.get("transcript") or [],
         "call_summary": str(record.get("call_summary") or record.get("summary") or ""),
-        "user_id": record.get("user_id"),
-        "user_email": record.get("user_email"),
+        "user_id": None,
+        "user_email": None,
         "guest_session_id": None,
         "created_at": record.get("created_at") or datetime.now(timezone.utc).isoformat(),
     }
@@ -481,46 +487,46 @@ def get_settings() -> dict[str, Any]:
                     **local_cfg,
                     **extra,
                     "speed": float(row.get("speed", local_cfg["speed"])),
-                    "tone": row.get("tone", local_cfg["tone"]),
-                    "voice": row.get("voice_id", row.get("voice", local_cfg["voice"])),
+                    "tone": normalize_tone(row.get("tone", local_cfg["tone"])),
+                    "voice": normalize_voice_id(row.get("voice_id", row.get("voice", local_cfg["voice"]))),
                     "language": row.get("language", local_cfg["language"]),
                     "reply_length": row.get("reply_length", local_cfg["reply_length"]),
                     "custom_instructions": row.get("custom_instructions", local_cfg.get("custom_instructions", "")),
                 }
         except Exception as exc:
             logger.warning("Supabase get_settings failed; falling back to local JSON: %s", exc)
-    return local_cfg
+    return {
+        **local_cfg,
+        "voice": normalize_voice_id(local_cfg.get("voice")),
+        "tone": normalize_tone(local_cfg.get("tone")),
+    }
 
 
 def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
     merged = {**DEFAULT_SETTINGS, **(settings or {})}
+    merged["voice"] = normalize_voice_id(merged.get("voice") or merged.get("voiceId"))
+    merged["voice_id"] = merged["voice"]
+    merged["tone"] = normalize_tone(merged.get("tone"))
     try:
         merged["speed"] = round(max(0.7, min(1.3, float(merged["speed"]))), 2)
     except (TypeError, ValueError):
         merged["speed"] = 1.0
 
-    sb_error: str | None = None
     sb = _get_supabase()
     if sb:
         try:
             sb.table("ai_config").upsert(_to_settings_row(merged, include_extra=True), on_conflict="id").execute()
         except Exception as exc:
-            if "extra_settings" in str(exc).lower():
-                logger.warning("ai_config.extra_settings column missing; falling back to 6 core columns: %s", exc)
-                try:
-                    sb.table("ai_config").upsert(_to_settings_row(merged, include_extra=False), on_conflict="id").execute()
-                except Exception as exc2:
-                    sb_error = str(exc2)
-                    logger.warning("Supabase save_settings (6-column fallback) failed; saved to local JSON: %s", exc2)
-            else:
-                sb_error = str(exc)
-                logger.warning("Supabase save_settings failed; saved to local JSON fallback: %s", exc)
+            err_code = getattr(exc, "code", None)
+            err_msg = getattr(exc, "message", None) or str(exc)
+            logger.error("Supabase save_settings failed code=%s message=%s", err_code, err_msg)
+            raise RuntimeError("Couldn't save settings") from exc
 
     with _LOCK:
         data = _read_local()
         data["settings"] = merged
         _write_local(data)
-    return {**merged, "storage_warning": sb_error} if sb_error else merged
+    return merged
 
 
 def storage_mode() -> str:

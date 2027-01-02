@@ -339,9 +339,7 @@ export default function AdminPortal({
   skipInternalAuth = false
 }) {
   // Auth (hardcoded fallback removed — gated by App.jsx / Supabase Auth)
-  const [session, setSession] = useState(() =>
-    skipInternalAuth ? { email: user?.email || 'admin@gmail.com', name: user?.name || 'Admin', role: 'Admin', loggedInAt: new Date().toLocaleString('en-IN') } : null
-  );
+  const [session, setSession] = useState({ email: '', name: 'Manager', role: 'Manager', loggedInAt: '' });
   useEffect(() => {
     if (user?.email) {
       setSession((prev) => ({
@@ -399,8 +397,7 @@ export default function AdminPortal({
     let active = true;
     (async () => {
       try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`${API_BASE}/api/admin/dashboard`, { headers, cache: 'no-store' });
+        const res = await fetch(`${API_BASE}/api/admin/dashboard`, { cache: 'no-store' });
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
           throw new Error(body?.detail || `HTTP ${res.status}`);
@@ -425,8 +422,7 @@ export default function AdminPortal({
     let active = true;
     (async () => {
       try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`${API_BASE}/api/audit-logs`, { headers });
+        const res = await fetch(`${API_BASE}/api/audit-logs`, { cache: 'no-store' });
         if (!res.ok) return;
         const rows = await res.json();
         if (active && Array.isArray(rows)) {
@@ -543,10 +539,9 @@ export default function AdminPortal({
     if (!Number.isFinite(total) || total <= 0) return setAddOrderError('Total value must be greater than 0.');
     setAddingOrder(true);
     try {
-      const headers = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           create_only: true,
           order_id: oid,
@@ -858,41 +853,39 @@ export default function AdminPortal({
     setPublishError('');
     setPublishingCfg(true);
     try {
-      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(mapCfgToBackend(published))
       });
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        const detail = errBody?.detail || `HTTP ${res.status}`;
-        throw new Error(`Save failed (${detail})`);
+        throw new Error("Couldn't save settings");
       }
       const savedRemote = await res.json().catch(() => published);
       if (savedRemote?.storage_warning) {
-        throw new Error(`Supabase error: ${savedRemote.storage_warning}`);
+        throw new Error("Couldn't save settings");
       }
       onConfigChange?.(published, { skipPersist: true });
       const vName = VOICES.find((v) => v.id === published.voiceId)?.name || published.voiceId;
+      const effLangLabel = published.autoDetectLang ? 'Auto-detect' : published.language;
       const entry = {
         id: `aud-${Date.now()}`,
         version: nextVersion,
         time: new Date().toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }),
-        author: session?.email || session?.name || 'Admin',
-        summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${published.language}, ${published.replyLength} · saved live.`
+        author: 'Manager',
+        summary: `Published ${vName} (${Number(published.speed).toFixed(2)}x), ${published.tone}, ${effLangLabel}, ${published.replyLength} · saved live.`
       };
       setAuditLog((prev) => [entry, ...prev].slice(0, 30));
       try {
         await fetch(`${API_BASE}/api/audit-logs`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(entry)
         });
       } catch {}
       onNotify?.(`AI Config ${nextVersion} published live!`);
-    } catch (err) {
-      const msg = err?.message || 'Failed to save voice settings to server.';
+    } catch {
+      const msg = "Couldn't save settings";
       setPublishError(msg);
       onNotify?.(msg);
     } finally {
@@ -907,31 +900,39 @@ export default function AdminPortal({
     setSimError('');
     stopSpeaking();
     try {
+      const startRes = await fetch(`${API_BASE}/api/calls/start`, { method: 'POST' });
+      if (!startRes.ok) {
+        throw new Error(startRes.status === 429 ? 'Rate limit — try again shortly' : 'Settings or call token missing');
+      }
+      const { call_id: simCallId, call_token: simCallToken } = await startRes.json();
       const form = new FormData();
-      form.append('call_id', 'ADMIN-SIM');
+      form.append('call_id', simCallId);
+      form.append('call_token', simCallToken);
       form.append('history', '[]');
       form.append('voice_settings', JSON.stringify(mapCfgToBackend(draftConfig)));
       form.append('text_override', p);
-      const authHeaders = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', headers: authHeaders, body: form });
+      const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', headers: { 'X-Call-Token': simCallToken }, body: form });
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody?.detail || `Backend returned ${res.status}`);
+        if (res.status === 429) throw new Error('Rate limit — try again shortly');
+        if (res.status === 502 || res.status === 503) throw new Error('Provider error — check server logs');
+        if (res.status === 400 || res.status === 401) throw new Error('Settings or call token missing');
+        throw new Error(`Provider error (${res.status})`);
       }
       const data = await res.json();
       setSimReply(data.reply_text || 'No reply text returned.');
       if (data.audio_base64) playBase64Wav(data.audio_base64);
-    } catch {
-      setSimReply(OFFLINE_SIM_MSG);
-      setSimError(OFFLINE_SIM_MSG);
+    } catch (err) {
+      const reason = err?.name === 'TypeError' ? 'Backend offline' : (err?.message || 'Provider error');
+      setSimReply(reason);
+      setSimError(reason);
     } finally {
       setSimLoading(false);
     }
   };
 
   const handleExportCSV = () => {
-    const header = ['Call ID', 'Caller', 'User Email', 'Status', 'Duration (s)', 'Sentiment', 'Quality'];
-    const rows = calls.map((c) => [c.callCode || c.id, c.name, c.user_email || '—', c.status, c.durationSec || 0, c.sentiment || 'Neutral', c.aiQualityScore || '']);
+    const header = ['Call ID', 'Caller', 'Status', 'Duration (s)', 'Sentiment', 'Quality'];
+    const rows = calls.map((c) => [c.callCode || c.id, c.name || 'Guest Caller', c.status, c.durationSec || 0, c.sentiment || 'Neutral', c.aiQualityScore || '']);
     const csv = [header, ...rows].map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
@@ -973,7 +974,7 @@ export default function AdminPortal({
     return calls.filter((c) => {
       const sent = (c.sentiment === 'Review' || c.sentiment === 'Negative') ? 'Needs Review' : (c.sentiment || 'Neutral');
       const matchSent = callSentimentFilter === 'All' || sent === callSentimentFilter;
-      const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.user_email || '').toLowerCase().includes(q) || (c.callCode || '').toLowerCase().includes(q) || (c.summary || '').toLowerCase().includes(q);
+      const matchQ = !q || (c.name || '').toLowerCase().includes(q) || (c.callCode || '').toLowerCase().includes(q) || (c.summary || '').toLowerCase().includes(q);
       return matchSent && matchQ;
     });
   }, [calls, callSearch, callSentimentFilter]);
@@ -1008,10 +1009,9 @@ export default function AdminPortal({
     setOrderError('');
     setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? nextOrder : o)));
     try {
-      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(nextOrder)
       });
       if (!res.ok) {
@@ -1058,10 +1058,9 @@ export default function AdminPortal({
     if (nextStatus === 'Delivered') patch.notes = 'Order has been delivered.';
     else if (nextStatus === 'Cancelled') patch.notes = 'Order has been cancelled.';
     try {
-      const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch)
       });
       if (!res.ok) throw new Error('save_failed');
@@ -1069,7 +1068,7 @@ export default function AdminPortal({
       setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, ...savedRow } : o)));
       // Reload fresh list from DB so UI matches Supabase exactly
       try {
-        const freshRes = await fetch(`${API_BASE}/api/orders?scope=admin`, { headers: authHeaders, cache: 'no-store' });
+        const freshRes = await fetch(`${API_BASE}/api/orders`, { cache: 'no-store' });
         if (freshRes.ok) {
           const freshList = await freshRes.json();
           if (Array.isArray(freshList)) setOrders?.(freshList);
@@ -1096,7 +1095,7 @@ export default function AdminPortal({
   };
 
   const dashCalls = useMemo(
-    () => (Array.isArray(dashData?.calls) ? dashData.calls : calls.filter((c) => String(c.user_email || '').trim())),
+    () => (Array.isArray(dashData?.calls) ? dashData.calls : calls),
     [dashData?.calls, calls]
   );
 
@@ -1286,27 +1285,27 @@ export default function AdminPortal({
             <div className={sidebarCollapsed ? 'aria-glass rounded-xl p-3 space-y-2.5 w-full lg:bg-transparent lg:border-0 lg:shadow-none lg:backdrop-blur-none lg:p-0 lg:flex lg:flex-col lg:items-center lg:space-y-2' : 'aria-glass rounded-xl p-3 space-y-2.5'}>
               <div className={`flex items-center ${sidebarCollapsed ? 'gap-2.5 lg:justify-center lg:gap-0' : 'gap-2.5'}`}>
                 <div
-                  title={`${session.name} (${user?.email || session.email || 'admin'})`}
+                  title="Manager"
                   className={`${sidebarCollapsed ? 'w-9 h-9 lg:w-[44px] lg:h-[44px]' : 'w-9 h-9'} rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[12px] font-bold text-white shrink-0`}
                 >
-                  {initialsOf(session.name || 'Admin')}
+                  MG
                 </div>
                 <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
-                  <div className="text-[13px] font-semibold text-white truncate">{session.name}</div>
-                  <div className="text-[11px] text-[#9CA3AF] truncate">{user?.email || session.email || 'admin@gmail.com'}</div>
+                  <div className="text-[13px] font-semibold text-white truncate">Manager</div>
+                  <div className="text-[11px] text-[#9CA3AF] truncate">Control Panel</div>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                title="Sign Out"
-                aria-label="Sign Out"
-                className={`rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[12px] font-medium flex items-center justify-center cursor-pointer ${
+                title="Back to Voice"
+                aria-label="Back to Voice"
+                className={`rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[#D1D5DB] text-[12px] font-medium flex items-center justify-center cursor-pointer ${
                   sidebarCollapsed ? 'w-full py-1.5 gap-1.5 lg:w-[44px] lg:h-[44px] lg:p-0 lg:gap-0' : 'w-full py-1.5 gap-1.5'
                 }`}
               >
-                <LogOut className="w-3.5 h-3.5 shrink-0" />
-                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Sign Out</span>
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Back to Voice</span>
               </button>
             </div>
           </div>
@@ -1363,7 +1362,6 @@ export default function AdminPortal({
                 const activeCalls = Array.isArray(dashData?.calls) ? dashData.calls : calls;
                 const activeOrders = Array.isArray(dashData?.orders) ? dashData.orders : orders;
                 const cm = computeCallMetrics(activeCalls);
-                const totalUsers = dStats ? dStats.total_users : new Set(activeCalls.map((c) => (c.user_email || '').trim().toLowerCase()).filter(Boolean)).size;
                 const totalCalls = dStats ? dStats.total_calls : cm.total;
                 const solved = dStats ? dStats.solved : cm.solved;
                 const unresolved = dStats ? dStats.unresolved : cm.unresolved;
@@ -1374,15 +1372,10 @@ export default function AdminPortal({
                 const posPct = dStats ? dStats.positive_pct : sentimentStats.posPct;
                 const avgHandle = dStats ? formatSec(dStats.avg_duration_sec) : avgDuration;
                 const totalOrders = dStats ? dStats.total_orders : activeOrders.length;
-                const dashUsers = (Array.isArray(dashData?.users) ? dashData.users : []).filter((u) => {
-                  const q = userSearch.trim().toLowerCase();
-                  return !q || String(u.email || '').toLowerCase().includes(q);
-                });
                 return (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1400px]:grid-cols-6 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1400px]:grid-cols-5 gap-3">
                       {[
-                        { label: 'Total Users', value: dashError ? '—' : String(totalUsers), delta: 'Live', icon: Shield },
                         { label: 'Recorded Calls', value: dashError ? '—' : String(totalCalls), delta: 'Live', icon: PhoneCall },
                         { label: 'AI Resolution Rate', value: dashError ? '—' : `${resRate}%`, delta: `${solved}/${totalCalls}`, icon: Sparkles },
                         { label: 'Avg. Handle Time', value: dashError ? '—' : avgHandle, delta: 'Live', icon: Clock },
@@ -1417,48 +1410,6 @@ export default function AdminPortal({
                           <span className="text-[16px] font-semibold tabular-nums">{st.value}</span>
                         </div>
                       ))}
-                    </div>
-
-                    <div className="aria-glass rounded-xl p-5 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h2 className="text-[15px] font-semibold text-white">Users ({dashUsers.length})</h2>
-                        <div className="relative w-full sm:w-64">
-                          <Search className="w-3.5 h-3.5 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input id="admin-users-search" name="adminUsersSearch" type="text" value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user email..." className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#101217]/80 border border-white/10 text-[12px] text-white outline-none focus:border-purple-400/50" />
-                        </div>
-                      </div>
-                      <div className="overflow-auto max-h-[280px]">
-                        <table className="w-full text-left text-[12px] min-w-[700px]">
-                          <thead>
-                            <tr className="text-[#9CA3AF] border-b border-white/[0.08] text-[11px]">
-                              <th className="py-2 px-2">Email</th>
-                              <th className="py-2 px-2">Total</th>
-                              <th className="py-2 px-2">Solved</th>
-                              <th className="py-2 px-2">Unresolved</th>
-                              <th className="py-2 px-2">Unverified</th>
-                              <th className="py-2 px-2">Incomplete</th>
-                              <th className="py-2 px-2">Avg Time</th>
-                              <th className="py-2 px-2">Last Call</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {dashUsers.length === 0 ? (
-                              <tr><td colSpan={8} className="h-[40px] px-2 text-center text-[#6B7280]">{dashError ? 'Unable to load users.' : 'No users found.'}</td></tr>
-                            ) : dashUsers.map((u) => (
-                              <tr key={u.email} className="h-[40px] border-b border-white/[0.05] hover:bg-white/[0.03] tabular-nums whitespace-nowrap">
-                                <td className="px-2 text-[#5EEAD4] font-medium">{u.email}</td>
-                                <td className="px-2 text-white font-semibold">{u.total_calls}</td>
-                                <td className="px-2 text-emerald-300">{u.solved}</td>
-                                <td className="px-2 text-amber-300">{u.unresolved}</td>
-                                <td className="px-2 text-rose-300">{u.unverified}</td>
-                                <td className="px-2 text-[#9CA3AF]">{u.incomplete}</td>
-                                <td className="px-2 text-[#D1D5DB]">{formatSec(u.avg_duration_sec)}</td>
-                                <td className="px-2 text-[#9CA3AF]">{u.last_call_at ? new Date(u.last_call_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
                     </div>
                   </>
                 );
@@ -1588,9 +1539,10 @@ export default function AdminPortal({
                         <div className="flex items-center gap-3">
                           <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500/80 to-indigo-500/80 flex items-center justify-center text-[11.5px] font-bold text-white">{initialsOf(c.name)}</div>
                           <div>
-                            <div className="text-[13px] font-semibold text-white">{c.name}</div>
-                            <div className="text-[10.5px] text-[#5EEAD4]/85 truncate">{c.user_email || '—'}</div>
-                            <div className="text-[11px] text-[#9CA3AF] tabular-nums">{c.callCode || key} · {formatSec(c.durationSec)} · {c.timestamp}</div>
+                            <div className="text-[13px] font-semibold text-white">{c.name || 'Guest Caller'}</div>
+                            <div className="text-[11px] text-[#9CA3AF] tabular-nums">
+                              {c.callCode || c.call_code || key} · {formatSec(c.duration_sec ?? c.durationSec)} · {c.timestamp || (c.created_at ? new Date(c.created_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')}
+                            </div>
                           </div>
                         </div>
                         <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium border ${isPos ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300' : isNeg ? 'bg-rose-500/15 border-rose-400/35 text-rose-400' : 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200'}`}>
@@ -1641,13 +1593,39 @@ export default function AdminPortal({
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-[13px] text-[#D1D5DB]">Active Version: <strong className="text-white tabular-nums">{savedConfig.version}</strong></span>
                   {publishError
-                    ? <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/20 border border-rose-400/45 text-rose-200">{publishError}</span>
+                    ? <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/20 border border-rose-400/45 text-rose-200"><AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />{publishError}</span>
                     : hasUnsavedChanges
                     ? <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 border border-amber-400/40 text-amber-200">Unsaved Changes</span>
                     : <span className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">All Saved Live</span>}
                 </div>
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => { setPublishError(''); setDraftConfig({ ...DEFAULT_AI_CONFIG, version: savedConfig.version }); onNotify?.('Draft reset to defaults'); }} className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer">
+                  <button
+                    type="button"
+                    disabled={publishingCfg}
+                    onClick={async () => {
+                      if (!window.confirm('Reset Voice Config to defaults and save live to Supabase?')) return;
+                      const resetCfg = { ...DEFAULT_AI_CONFIG, version: bumpVersion(savedConfig.version) };
+                      setPublishError('');
+                      setPublishingCfg(true);
+                      try {
+                        const res = await fetch(`${API_BASE}/api/settings`, {
+                          method: 'PUT',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify(mapCfgToBackend(resetCfg))
+                        });
+                        if (!res.ok) throw new Error("Couldn't save settings");
+                        setDraftConfig(resetCfg);
+                        onConfigChange?.(resetCfg, { skipPersist: true });
+                        onNotify?.('Defaults saved live.');
+                      } catch {
+                        setPublishError("Couldn't save settings");
+                        onNotify?.("Couldn't save settings");
+                      } finally {
+                        setPublishingCfg(false);
+                      }
+                    }}
+                    className="px-3.5 py-2 rounded-xl aria-glass hover:bg-white/[0.08] disabled:opacity-50 text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-1.5 cursor-pointer"
+                  >
                     <RotateCcw className="w-3.5 h-3.5" />Reset Defaults
                   </button>
                   <button type="button" disabled={publishingCfg} onClick={handleSavePublish} className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] disabled:opacity-50 text-[12.5px] font-semibold text-white flex items-center gap-1.5 shadow-sm hover:brightness-110 cursor-pointer">
@@ -1922,7 +1900,7 @@ export default function AdminPortal({
                     return (
                     <button key={key} type="button" onClick={() => setSelectedCallId(key)} className={`w-full text-left p-3 rounded-xl border cursor-pointer ${getCid(selectedCall) === key ? 'bg-purple-500/20 border-purple-400/50' : 'bg-white/[0.03] border-white/[0.07] hover:bg-white/[0.06]'}`}>
                       <div className="flex items-center justify-between"><span className="text-[13px] font-semibold text-white truncate">{c.name}</span><span className="text-[11px] text-[#9CA3AF] tabular-nums">{formatSec(c.durationSec)}</span></div>
-                      <div className="text-[10.5px] text-[#5EEAD4]/85 truncate mt-0.5">{c.user_email || '—'}</div>
+                      <div className="text-[10.5px] text-[#9CA3AF] truncate mt-0.5">{c.resolution_status || c.status || 'incomplete'}</div>
                       <div className="text-[11px] text-[#9CA3AF] mt-0.5 tabular-nums">{c.callCode || key} · {c.status}</div>
                     </button>
                     );
@@ -1934,7 +1912,7 @@ export default function AdminPortal({
                     <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
                       <div>
                         <h3 className="text-[16px] font-semibold text-white">{selectedCall.name}</h3>
-                        <p className="text-[11.5px] text-[#9CA3AF] tabular-nums">{selectedCall.user_email || '—'} · {selectedCall.timestamp} · {selectedCall.callCode || selectedCall.id}</p>
+                        <p className="text-[11.5px] text-[#9CA3AF] tabular-nums">{selectedCall.timestamp} · {selectedCall.callCode || selectedCall.id}</p>
                       </div>
                       <span className="text-[13px] font-semibold text-[#5EEAD4] tabular-nums">{formatSec(selectedCall.durationSec)}</span>
                     </div>

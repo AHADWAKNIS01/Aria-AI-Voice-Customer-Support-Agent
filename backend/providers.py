@@ -158,12 +158,68 @@ async def call_llm(
     return {k: v for k, v in msg.items() if k != "reasoning"}
 
 
+def _log_llm_error(provider: str, status: int | str, body_text: str) -> None:
+    """Log LLM error status, code, and message only (never keys or personal data)."""
+    code = None
+    msg = (body_text or "")[:240]
+    try:
+        parsed = json.loads(body_text or "{}")
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err, dict):
+            code = err.get("code") or err.get("type")
+            msg = str(err.get("message") or msg)[:240]
+    except Exception:
+        pass
+    logger.error("LLM error provider=%s status=%s code=%s message=%s", provider, status, code, msg)
+
+
+async def _iter_sse_tool_and_text(resp):
+    tc_acc: dict[int, dict[str, Any]] = {}
+    async for line in resp.aiter_lines():
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if raw == "[DONE]":
+            break
+        if not raw:
+            continue
+        try:
+            chunk = json.loads(raw)
+        except Exception:
+            continue
+        delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
+        txt = delta.get("content")
+        if txt:
+            yield {"type": "text", "delta": txt}
+        for tcd in (delta.get("tool_calls") or []):
+            idx = int(tcd.get("index", 0))
+            ent = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+            if tcd.get("id"):
+                ent["id"] = str(tcd["id"])
+            fn = tcd.get("function") or {}
+            if fn.get("name"):
+                ent["function"]["name"] += str(fn["name"])
+            if fn.get("arguments"):
+                ent["function"]["arguments"] += str(fn["arguments"])
+    if tc_acc:
+        final_tcs = []
+        for k in sorted(tc_acc):
+            ent = tc_acc[k]
+            if not ent["id"]:
+                ent["id"] = f"call_{k}"
+            ent["function"]["arguments"] = (ent["function"]["arguments"] or "").strip() or "{}"
+            final_tcs.append(ent)
+        yield {"type": "tool_calls", "tool_calls": final_tcs}
+
+
 async def stream_llm_events(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]] | None = None,
     reply_length: str = "Short",
 ):
     """Yield {'type':'text','delta':str} as tokens arrive, or {'type':'tool_calls','tool_calls':list}."""
+    import asyncio
+
     provider = os.getenv("LLM_PROVIDER", "groq").strip().lower()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
@@ -202,7 +258,7 @@ async def stream_llm_events(
         body["tool_choice"] = "auto"
 
     client = get_http_client()
-    attempts = [(url, headers, body, use_sarvam)]
+    attempts = [("sarvam" if use_sarvam else "groq", url, headers, body, use_sarvam)]
     if not use_sarvam and sarvam_key:
         fb_body: dict[str, Any] = {
             "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
@@ -214,94 +270,65 @@ async def stream_llm_events(
         if tools:
             fb_body["tools"] = tools
             fb_body["tool_choice"] = "auto"
-        attempts.append((SARVAM_CHAT_URL, {"api-subscription-key": sarvam_key, "Content-Type": "application/json"}, fb_body, True))
+        attempts.append(("sarvam", SARVAM_CHAT_URL, {"api-subscription-key": sarvam_key, "Content-Type": "application/json"}, fb_body, True))
 
     last_err: Exception | None = None
-    for a_url, a_headers, a_body, is_sarvam in attempts:
-        emitted_any = False
-        try:
-            async with client.stream("POST", a_url, headers=a_headers, json=a_body, timeout=25.0) as resp:
-                if resp.status_code == 400 and not is_sarvam:
-                    err_txt = (await resp.aread()).decode("utf-8", errors="ignore").lower()
-                    retry_body = dict(a_body)
-                    changed = False
-                    if "reasoning_format" in err_txt and "reasoning_format" in retry_body:
-                        retry_body.pop("reasoning_format", None); changed = True
-                    if "reasoning_effort" in err_txt and "reasoning_effort" in retry_body:
-                        retry_body.pop("reasoning_effort", None); changed = True
-                    if "max_completion_tokens" in err_txt and "max_completion_tokens" in retry_body:
-                        retry_body["max_tokens"] = retry_body.pop("max_completion_tokens"); changed = True
-                    if changed:
-                        async with client.stream("POST", a_url, headers=a_headers, json=retry_body, timeout=25.0) as resp2:
-                            if resp2.status_code >= 400:
-                                raise RuntimeError(f"LLM stream error ({resp2.status_code}): {(await resp2.aread()).decode('utf-8', 'ignore')[:220]}")
-                            tc_acc: dict[int, dict[str, Any]] = {}
-                            async for line in resp2.aiter_lines():
-                                if not line.startswith("data:"):
-                                    continue
-                                raw = line[5:].strip()
-                                if raw == "[DONE]":
-                                    break
-                                if not raw:
-                                    continue
-                                chunk = json.loads(raw)
-                                delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
-                                txt = delta.get("content")
-                                if txt:
+    for p_name, a_url, a_headers, a_body, is_sarvam in attempts:
+        # Retry once on 429 or timeout before falling back to next provider
+        for retry_idx in range(2):
+            emitted_any = False
+            try:
+                async with client.stream("POST", a_url, headers=a_headers, json=a_body, timeout=18.0) as resp:
+                    if resp.status_code == 429 and retry_idx == 0:
+                        err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
+                        _log_llm_error(p_name, 429, err_txt)
+                        await asyncio.sleep(0.5)
+                        continue
+                    if resp.status_code == 400 and not is_sarvam:
+                        err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
+                        _log_llm_error(p_name, 400, err_txt)
+                        low = err_txt.lower()
+                        retry_body = dict(a_body)
+                        changed = False
+                        if "reasoning_format" in low and "reasoning_format" in retry_body:
+                            retry_body.pop("reasoning_format", None); changed = True
+                        if "reasoning_effort" in low and "reasoning_effort" in retry_body:
+                            retry_body.pop("reasoning_effort", None); changed = True
+                        if "max_completion_tokens" in low and "max_completion_tokens" in retry_body:
+                            retry_body["max_tokens"] = retry_body.pop("max_completion_tokens"); changed = True
+                        if changed:
+                            async with client.stream("POST", a_url, headers=a_headers, json=retry_body, timeout=18.0) as resp2:
+                                if resp2.status_code >= 400:
+                                    err2 = (await resp2.aread()).decode("utf-8", errors="ignore")
+                                    _log_llm_error(p_name, resp2.status_code, err2)
+                                    raise RuntimeError(f"LLM stream error ({resp2.status_code})")
+                                async for ev in _iter_sse_tool_and_text(resp2):
                                     emitted_any = True
-                                    yield {"type": "text", "delta": txt}
-                                for tcd in (delta.get("tool_calls") or []):
-                                    idx = int(tcd.get("index", 0))
-                                    ent = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                                    if tcd.get("id"):
-                                        ent["id"] = tcd["id"]
-                                    fn = tcd.get("function") or {}
-                                    if fn.get("name"):
-                                        ent["function"]["name"] += fn["name"]
-                                    if fn.get("arguments"):
-                                        ent["function"]["arguments"] += fn["arguments"]
-                            if tc_acc:
-                                emitted_any = True
-                                yield {"type": "tool_calls", "tool_calls": [tc_acc[k] for k in sorted(tc_acc)]}
-                            return
-                    raise RuntimeError(f"LLM stream error (400): {err_txt[:220]}")
-
-                if resp.status_code >= 400:
-                    raise RuntimeError(f"LLM stream error ({resp.status_code}): {(await resp.aread()).decode('utf-8', 'ignore')[:220]}")
-
-                tc_acc = {}
-                async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if raw == "[DONE]":
-                        break
-                    if not raw:
-                        continue
-                    chunk = json.loads(raw)
-                    delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
-                    txt = delta.get("content")
-                    if txt:
+                                    yield ev
+                                return
+                        raise RuntimeError("LLM stream error (400)")
+                    if resp.status_code >= 400:
+                        err_txt = (await resp.aread()).decode("utf-8", errors="ignore")
+                        _log_llm_error(p_name, resp.status_code, err_txt)
+                        raise RuntimeError(f"LLM stream error ({resp.status_code})")
+                    async for ev in _iter_sse_tool_and_text(resp):
                         emitted_any = True
-                        yield {"type": "text", "delta": txt}
-                    for tcd in (delta.get("tool_calls") or []):
-                        idx = int(tcd.get("index", 0))
-                        ent = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
-                        if tcd.get("id"):
-                            ent["id"] = tcd["id"]
-                        fn = tcd.get("function") or {}
-                        if fn.get("name"):
-                            ent["function"]["name"] += fn["name"]
-                        if fn.get("arguments"):
-                            ent["function"]["arguments"] += fn["arguments"]
-                if tc_acc:
-                    emitted_any = True
-                    yield {"type": "tool_calls", "tool_calls": [tc_acc[k] for k in sorted(tc_acc)]}
-                return
-        except Exception as exc:
-            last_err = exc
-            if emitted_any:
-                raise
+                        yield ev
+                    return
+            except httpx.TimeoutException as exc:
+                _log_llm_error(p_name, "timeout", type(exc).__name__)
+                last_err = exc
+                if retry_idx == 0 and not emitted_any:
+                    await asyncio.sleep(0.3)
+                    continue
+                if emitted_any:
+                    raise
+                break
+            except Exception as exc:
+                last_err = exc
+                if emitted_any:
+                    raise
+                break
     if last_err:
         raise last_err
 

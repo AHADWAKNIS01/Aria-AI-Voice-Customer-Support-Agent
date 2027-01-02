@@ -24,7 +24,7 @@ export const DEFAULT_AI_CONFIG = {
   voiceId: 'aria-neutral',
   speed: 1.0,
   pitch: 1.0,
-  tone: 'Friendly',
+  tone: 'Friendly & Casual',
   language: 'Auto-detect',
   autoDetectLang: true,
   replyLength: 'Short',
@@ -43,10 +43,10 @@ export const DEFAULT_AI_CONFIG = {
 
 export const normalizeCallStatus = (raw) => {
   const s = String(raw || '').trim().toLowerCase();
-  if (s === 'solved' || s === 'resolved' || s === 'completed') return 'solved';
-  if (s === 'unresolved' || s === 'handed_off' || s === 'handed off' || s === 'escalated' || s === 'transferred') return 'unresolved';
-  if (s === 'unverified') return 'unverified';
-  return 'incomplete';
+  if (s === 'solved' || s === 'resolved' || s === 'completed') return 'RESOLVED';
+  if (s === 'unresolved' || s === 'handed_off' || s === 'handed off' || s === 'escalated' || s === 'transferred') return 'UNRESOLVED';
+  if (s === 'unverified') return 'UNVERIFIED';
+  return 'INCOMPLETE';
 };
 
 export const computeCallMetrics = (calls = []) => {
@@ -62,9 +62,9 @@ export const computeCallMetrics = (calls = []) => {
   let negative = 0;
   for (const c of list) {
     const st = normalizeCallStatus(c?.resolution_status || c?.status);
-    if (st === 'solved') solved += 1;
-    else if (st === 'unresolved') unresolved += 1;
-    else if (st === 'unverified') unverified += 1;
+    if (st === 'RESOLVED') solved += 1;
+    else if (st === 'UNRESOLVED') unresolved += 1;
+    else if (st === 'UNVERIFIED') unverified += 1;
     else incomplete += 1;
     if (c?.handed_off_to_human) handoffs += 1;
     const sent = String(c?.customer_sentiment ?? c?.sentiment ?? 'NEUTRAL').trim().toUpperCase();

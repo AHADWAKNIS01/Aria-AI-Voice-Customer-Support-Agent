@@ -71,11 +71,11 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "end_call",
-            "description": "End the support call ONLY after completing the 2-step closing check ('Is your query resolved?' -> 'Should we end the session?') or when the caller confirms ending unresolved.",
+            "description": "End the support call when the caller says nothing else is needed after 'Anything else?' (RESOLVED), declines transfer after 3 failed verifications (UNVERIFIED), or ends unsolved (UNRESOLVED).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "enum": ["solved", "unresolved"], "description": "Use 'solved' if query resolved and user agreed to end; 'unresolved' if still unsolved."},
+                    "status": {"type": "string", "enum": ["RESOLVED", "UNRESOLVED", "UNVERIFIED", "INCOMPLETE"], "description": "Use 'RESOLVED' when query resolved and caller says nothing else; 'UNVERIFIED' if verification failed 3 times and caller declined transfer; 'UNRESOLVED' if still unsolved."},
                     "summary": {"type": "string", "description": "Brief 1-sentence summary of the outcome."},
                 },
                 "required": ["status"],
@@ -127,11 +127,12 @@ def _record_verify_fail(call_id: str, error_code: str, message: str) -> dict[str
     }
     if cid and fails >= MAX_VERIFY_ATTEMPTS:
         _VERIFY_FAILS.pop(cid, None)
-        result["end_call"] = True
-        result["final_status"] = "unverified"
+        result["offer_transfer"] = True
+        result["final_status"] = "UNVERIFIED"
         result["message"] = (
-            "Verification failed 3 times. Politely tell the customer we could not verify their order "
-            "after 3 attempts and end the call now."
+            "Verification failed 3 times. Do NOT share any order details. Politely tell the customer "
+            "we could not verify their order after 3 attempts and offer to connect them to a human agent "
+            "(call transfer_to_human if they agree, or end_call with status='UNVERIFIED' if they decline)."
         )
     return result
 
@@ -148,16 +149,19 @@ def _clean_order_delivery_fields(status: Any, est_delivery: Any = None, notes: A
 def get_order_details(order_id: str, phone_last4: str, call_id: str = "") -> dict[str, Any]:
     oid = _normalize_order_id(order_id)
     p4 = _normalize_phone4(phone_last4)
-    if not oid or len(p4) != 4:
-        logger.warning(
-            "get_order_details 400: invalid input (oid_present=%s, phone_digits=%d)",
-            bool(oid),
-            len(p4),
-        )
+    if oid and len(p4) != 4:
+        return {
+            "verified": False,
+            "status_code": 400,
+            "error": "MISSING_PHONE_DIGITS",
+            "order_id": oid,
+            "message": f"Please share the last 4 digits of your registered phone number to check {oid}.",
+        }
+    if not oid:
         return _record_verify_fail(
             call_id,
             "MISSING_OR_INVALID_INPUT",
-            "Both order_id and exactly 4 phone digits are required.",
+            "Please share your order ID and the last 4 digits of your phone number.",
         )
 
     order = store.get_order(oid)
@@ -266,8 +270,16 @@ def transfer_to_human(order_id: str = "", reason: str = "", summary: str = "") -
     }
 
 
-def end_call_tool(status: str = "solved", summary: str = "") -> dict[str, Any]:
-    norm = "solved" if str(status or "").strip().lower() == "solved" else "unresolved"
+def end_call_tool(status: str = "RESOLVED", summary: str = "") -> dict[str, Any]:
+    s = str(status or "").strip().lower()
+    if s in ("solved", "resolved", "completed"):
+        norm = "RESOLVED"
+    elif s == "unverified":
+        norm = "UNVERIFIED"
+    elif s == "incomplete":
+        norm = "INCOMPLETE"
+    else:
+        norm = "UNRESOLVED"
     return {
         "ended": True,
         "status_code": 200,

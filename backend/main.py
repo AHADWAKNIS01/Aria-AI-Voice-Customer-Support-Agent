@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -62,6 +63,57 @@ class TTSPreviewRequest(BaseModel):
     language: str = "hi-IN"
 
 
+_CALL_TOKENS: dict[str, dict[str, Any]] = {}
+_RATE_BUCKETS: dict[str, list[float]] = {}
+_CALL_TOKEN_TTL_SEC = 4 * 3600
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "").split(",", 1)[0].strip()
+    return fwd or (request.client.host if request.client else "unknown")
+
+
+def _check_rate_limit(bucket: str, limit: int, window_sec: float = 60.0) -> None:
+    now = time.time()
+    hits = [t for t in _RATE_BUCKETS.get(bucket, []) if now - t < window_sec]
+    if len(hits) >= limit:
+        raise HTTPException(status_code=429, detail="Too many requests; please wait a moment.")
+    hits.append(now)
+    _RATE_BUCKETS[bucket] = hits
+
+
+def _issue_call_token(call_id: str) -> str:
+    now = time.time()
+    expired = [k for k, v in _CALL_TOKENS.items() if now - v["issued_at"] > _CALL_TOKEN_TTL_SEC]
+    for k in expired:
+        _CALL_TOKENS.pop(k, None)
+    token = secrets.token_urlsafe(32)
+    _CALL_TOKENS[call_id] = {"token": token, "issued_at": now}
+    return token
+
+
+def _verify_call_token(call_id: str, token: str | None) -> bool:
+    cid = str(call_id or "").strip()
+    tok = str(token or "").strip()
+    if not cid or not tok:
+        return False
+    entry = _CALL_TOKENS.get(cid)
+    if not entry:
+        return False
+    if time.time() - entry["issued_at"] > _CALL_TOKEN_TTL_SEC:
+        _CALL_TOKENS.pop(cid, None)
+        return False
+    return hmac.compare_digest(entry["token"], tok)
+
+
+@app.post("/api/calls/start")
+async def api_start_call(request: Request) -> dict[str, Any]:
+    _check_rate_limit(f"start:{_client_ip(request)}", limit=30, window_sec=60.0)
+    call_id = f"CALL-{int(time.time() * 1000):X}-{secrets.token_hex(2).upper()}"
+    token = _issue_call_token(call_id)
+    return {"call_id": call_id, "call_token": token}
+
+
 _ACTIVE_CALLS: dict[str, dict[str, Any]] = {}
 _FINALIZED_CALLS: set[str] = set()
 
@@ -112,12 +164,11 @@ async def ws_updates(ws: WebSocket) -> None:
             mtype = msg.get("type")
             cid = str(msg.get("call_id") or "").strip()
             if mtype == "call_start" and cid and _SAFE_CALL_ID_RE.match(cid):
-                raw_token = str(msg.get("access_token") or "").strip()
-                verified = await _verify_token(raw_token) if raw_token else None
-                if not verified:
-                    logger.warning("WS call_start rejected: invalid or missing token for call_id=%s", cid)
+                raw_token = str(msg.get("call_token") or "").strip()
+                if not _verify_call_token(cid, raw_token):
+                    logger.warning("WS call_start rejected: invalid or missing call_token for call_id=%s", cid)
                     try:
-                        await ws.send_text(json.dumps({"type": "error", "detail": "Invalid or missing token"}))
+                        await ws.send_text(json.dumps({"type": "error", "detail": "Invalid or missing call token"}))
                     except Exception:
                         pass
                     continue
@@ -125,9 +176,9 @@ async def ws_updates(ws: WebSocket) -> None:
                 _FINALIZED_CALLS.discard(cid)
                 _ACTIVE_CALLS[cid] = {
                     "call_id": cid,
-                    "user_id": verified["id"],
-                    "user_email": verified["email"],
-                    "customer_name": verified["name"] or verified["email"] or "Customer",
+                    "user_id": None,
+                    "user_email": None,
+                    "customer_name": "Guest Caller",
                     "order_id": None,
                     "customer_verified": False,
                     "started_at": time.time(),
@@ -148,20 +199,20 @@ async def ws_updates(ws: WebSocket) -> None:
                 continue
             sess = _ACTIVE_CALLS.pop(cid, None)
             clear_call_state(cid)
-            if sess and sess.get("user_id"):
+            if sess:
                 _FINALIZED_CALLS.add(cid)
                 dur = max(1, int(time.time() - sess.get("started_at", time.time())))
                 try:
                     store.save_call({
                         "call_id": cid,
                         "call_code": cid,
-                        "user_id": sess.get("user_id"),
-                        "user_email": sess.get("user_email"),
-                        "customer_name": sess.get("customer_name") or "Customer",
+                        "user_id": None,
+                        "user_email": None,
+                        "customer_name": "Guest Caller",
                         "order_id": sess.get("order_id") if sess.get("customer_verified") else None,
                         "customer_verified": bool(sess.get("customer_verified")),
-                        "resolution_status": "incomplete",
-                        "status": "incomplete",
+                        "resolution_status": "INCOMPLETE",
+                        "status": "INCOMPLETE",
                         "customer_sentiment": "NEUTRAL",
                         "handed_off_to_human": False,
                         "language": sess.get("language") or "Auto-detect",
@@ -213,9 +264,25 @@ def _rewrite_agent_name(text: str, persona_name: str) -> str:
     return out
 
 
+def _format_order_fallback(order: dict[str, Any]) -> str:
+    oid = str(order.get("order_id") or "your order")
+    items = str(order.get("items") or "").strip()
+    status = str(order.get("status") or "").strip()
+    st_low = status.lower()
+    if st_low == "delivered":
+        detail = "has been delivered"
+    elif st_low == "cancelled":
+        detail = "has been cancelled"
+    else:
+        eta = str(order.get("est_delivery") or "").strip()
+        detail = f"is currently {status}" + (f" ({eta})" if eta else "")
+    item_part = f" for {items}" if items else ""
+    return f"Your order {oid}{item_part} {detail}. Anything else I can help you with?"
+
+
 def _build_llm_messages(system_prompt: str, history: list[dict[str, Any]], user_text: str) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-    for item in history[-14:]:
+    for item in history[-8:]:
         role = item.get("role")
         if role not in ("user", "assistant"):
             speaker = str(item.get("speaker", "")).strip().lower()
@@ -289,20 +356,18 @@ def _advance_call_state_on_reply(call_id: str, reply_text: str, end_call: bool =
         return _set_call_state(call_id, "end")
     cur = _get_call_state(call_id)
     low = (reply_text or "").lower()
-    if cur in ("help", "verify") and ("is your query resolved" in low or "query resolved" in low or "सवाल हल" in low):
-        return _set_call_state(call_id, "confirm_resolved")
-    if cur == "confirm_resolved" and ("should we end" in low or "end the session" in low or "end this call" in low):
+    if cur in ("help", "verify") and ("anything else" in low or "is your query resolved" in low or "और कुछ" in low):
         return _set_call_state(call_id, "confirm_exit")
     return cur
 
 
 _STATE_HINTS: dict[str, str] = {
-    "greet": "Welcome already spoken; move directly to understanding the caller's request.",
-    "verify": "Ask for Order ID and last 4 phone digits to verify before sharing order details.",
-    "help": "Help answer the caller's question concisely; when answered, ask 'Is your query resolved?'.",
-    "confirm_resolved": "Wait for Yes/No on 'Is your query resolved?'. If Yes, ask 'Should we end the session?'. If No, keep helping.",
-    "confirm_exit": "Wait for Yes/No on 'Should we end the session?'. If Yes, thank them and call end_call(status='solved'). If No, keep helping.",
-    "end": "Call is ending; give one brief closing sentence.",
+    "greet": "Welcome already spoken; ask how you can help or answer directly.",
+    "verify": "If asking about an order, request Order ID + last 4 phone digits. Policy questions need NO verification — answer directly.",
+    "help": "Help answer concisely; when answered, ask 'Anything else I can help you with?'.",
+    "confirm_resolved": "Wait for Yes/No on 'Anything else I can help you with?'.",
+    "confirm_exit": "If caller says No (nothing else), say goodbye warmly and call end_call(status='RESOLVED'). If Yes, keep helping.",
+    "end": "Call is ending; give one brief goodbye sentence.",
 }
 
 
@@ -390,12 +455,14 @@ async def voice_turn(
     audio: UploadFile | None = File(default=None),
     text_override: str | None = Form(default=None),
     call_id: str = Form(default="CALL-LIVE"),
+    call_token: str | None = Form(default=None),
     history: str = Form(default="[]"),
     voice_settings: str = Form(default="{}"),
 ) -> dict[str, Any]:
-    auth_user = await _get_verified_user(request)
-    if not auth_user:
-        raise HTTPException(status_code=401, detail="Login required to start a voice call")
+    _check_rate_limit(f"turn:{_client_ip(request)}", limit=60, window_sec=60.0)
+    tok = request.headers.get("X-Call-Token") or call_token
+    if not _verify_call_token(call_id, tok):
+        raise HTTPException(status_code=401, detail="Valid call token required")
     t0 = time.perf_counter()
     stt_ms = 0
     llm_ms = 0
@@ -488,7 +555,7 @@ async def voice_turn(
                 if fn_name == "transfer_to_human" and result.get("handoff_card"):
                     handoff_card = result["handoff_card"]
                     end_call = True
-                    final_status = final_status or "unresolved"
+                    final_status = final_status or "UNRESOLVED"
 
                 messages.append({
                     "role": "tool",
@@ -501,8 +568,8 @@ async def voice_turn(
 
     if call_id in _ACTIVE_CALLS:
         sess = _ACTIVE_CALLS[call_id]
-        sess["user_id"] = sess.get("user_id") or auth_user["id"]
-        sess["user_email"] = sess.get("user_email") or auth_user["email"]
+        sess["user_id"] = None
+        sess["user_email"] = None
         sess["transcript"].append({"speaker": "Customer", "text": user_text})
         if reply_text:
             sess["transcript"].append({"speaker": "AI", "text": reply_text})
@@ -518,7 +585,7 @@ async def voice_turn(
     if not reply_text:
         reply_text = (
             "We could not verify your order after 3 attempts. Ending this call now."
-            if final_status == "unverified"
+            if final_status == "UNVERIFIED"
             else "I'm connecting you to a human specialist now with your details."
             if handoff_card
             else "Sorry, I couldn't process that right now. Could you please repeat?"
@@ -568,12 +635,14 @@ async def voice_turn_stream(
     audio: UploadFile | None = File(default=None),
     text_override: str | None = Form(default=None),
     call_id: str = Form(default="CALL-LIVE"),
+    call_token: str | None = Form(default=None),
     history: str = Form(default="[]"),
     voice_settings: str = Form(default="{}"),
 ) -> StreamingResponse:
-    auth_user = await _get_verified_user(request)
-    if not auth_user:
-        raise HTTPException(status_code=401, detail="Login required to start a voice call")
+    _check_rate_limit(f"turn:{_client_ip(request)}", limit=60, window_sec=60.0)
+    tok = request.headers.get("X-Call-Token") or call_token
+    if not _verify_call_token(call_id, tok):
+        raise HTTPException(status_code=401, detail="Valid call token required")
     audio_bytes = await audio.read() if audio is not None else b""
     audio_filename = (audio.filename if audio is not None else None) or "audio.webm"
     audio_content_type = (audio.content_type if audio is not None else None) or "audio/webm"
@@ -683,14 +752,18 @@ async def voice_turn_stream(
                 },
             )
 
+        last_verified_order: dict[str, Any] | None = None
+        last_missing_phone_oid: str | None = None
+        llm_round_ms: list[int] = []
         t_llm = time.perf_counter()
         try:
-            for _ in range(3):
+            for round_idx in range(3):
                 if await request.is_disconnected():
                     logger.info("voice_turn_stream aborted by client disconnect call_id=%s", call_id)
                     return
                 tool_calls_out: list[dict[str, Any]] = []
                 text_parts: list[str] = []
+                t_round = time.perf_counter()
                 async for ev in stream_llm_events(messages, tools=TOOL_SCHEMAS, reply_length=reply_length):
                     if await request.is_disconnected():
                         logger.info("voice_turn_stream cancelled mid-stream call_id=%s", call_id)
@@ -708,6 +781,8 @@ async def voice_turn_stream(
                                 yield sse
                     elif ev["type"] == "tool_calls":
                         tool_calls_out = ev["tool_calls"]
+                llm_round_ms.append(int((time.perf_counter() - t_round) * 1000))
+                logger.info("voice_turn_stream llm_round=%d ms=%d call_id=%s tool_calls=%d", round_idx + 1, llm_round_ms[-1], call_id, len(tool_calls_out))
 
                 if not tool_calls_out:
                     reply_text = _clean_reply_text("".join(text_parts))
@@ -726,13 +801,17 @@ async def voice_turn_stream(
                     step_handoff: dict[str, Any] | None = None
                     if fn_name == "get_order_details" and result.get("verified") is True:
                         cur_state = _set_call_state(call_id, "help")
-                        if call_id in _ACTIVE_CALLS:
-                            ord_id = (result.get("order") or {}).get("order_id")
+                        last_verified_order = result.get("order") or None
+                        if call_id in _ACTIVE_CALLS and last_verified_order:
+                            ord_id = last_verified_order.get("order_id")
                             if ord_id:
                                 _ACTIVE_CALLS[call_id]["order_id"] = str(ord_id).strip().upper()
                                 _ACTIVE_CALLS[call_id]["customer_verified"] = True
+                    elif fn_name == "get_order_details" and result.get("error") == "MISSING_PHONE_DIGITS":
+                        last_missing_phone_oid = result.get("order_id")
                     if fn_name == "cancel_order" and result.get("cancelled") and result.get("order"):
                         step_updates.append(result["order"])
+                        last_verified_order = result["order"]
                         await _hub.broadcast("orders")
                     if result.get("end_call") and result.get("final_status"):
                         end_call = True
@@ -742,7 +821,7 @@ async def voice_turn_stream(
                         step_handoff = result["handoff_card"]
                         handoff_card = step_handoff
                         end_call = True
-                        final_status = final_status or "unresolved"
+                        final_status = final_status or "UNRESOLVED"
                         cur_state = _set_call_state(call_id, "end")
 
                     yield _sse_event(
@@ -760,18 +839,30 @@ async def voice_turn_stream(
 
                     messages.append({
                         "role": "tool",
-                        "tool_call_id": tc.get("id", fn_name),
+                        "tool_call_id": str(tc.get("id") or fn_name),
                         "content": json.dumps(result, ensure_ascii=False),
                     })
         except Exception as exc:
-            yield _sse_event("error", {"stage": "llm", "detail": str(exc)})
-            return
+            logger.error("voice_turn_stream LLM failed call_id=%s error=%s", call_id, type(exc).__name__)
+            if last_verified_order:
+                reply_text = _format_order_fallback(last_verified_order)
+                sent_buf = reply_text
+            elif last_missing_phone_oid:
+                reply_text = f"Please share the last 4 digits of your registered phone number to check {last_missing_phone_oid}."
+                sent_buf = reply_text
+            else:
+                yield _sse_event("error", {"stage": "llm", "detail": str(exc)})
+                return
         llm_ms = int((time.perf_counter() - t_llm) * 1000)
 
         if not reply_text and not sent_buf.strip():
             reply_text = (
-                "We could not verify your order after 3 attempts. Ending this call now."
-                if final_status == "unverified"
+                _format_order_fallback(last_verified_order)
+                if last_verified_order
+                else f"Please share the last 4 digits of your registered phone number to check {last_missing_phone_oid}."
+                if last_missing_phone_oid
+                else "We could not verify your order after 3 attempts. Would you like me to connect you to a human agent?"
+                if final_status == "UNVERIFIED"
                 else "I'm connecting you to a human specialist now with your details."
                 if handoff_card
                 else "Sorry, I couldn't process that right now. Could you please repeat?"
@@ -786,8 +877,8 @@ async def voice_turn_stream(
 
         if call_id in _ACTIVE_CALLS:
             sess = _ACTIVE_CALLS[call_id]
-            sess["user_id"] = sess.get("user_id") or auth_user["id"]
-            sess["user_email"] = sess.get("user_email") or auth_user["email"]
+            sess["user_id"] = None
+            sess["user_email"] = None
             sess["transcript"].append({"speaker": "Customer", "text": user_text})
             if reply_text:
                 sess["transcript"].append({"speaker": "AI", "text": reply_text})
@@ -811,6 +902,7 @@ async def voice_turn_stream(
                 "latency": {
                     "stt_ms": stt_ms,
                     "llm_ms": llm_ms,
+                    "llm_round_ms": llm_round_ms,
                     "tts_ms": tts_ms_total,
                     "first_audio_ms": first_audio_ms,
                     "total_ms": total_ms,
@@ -913,14 +1005,7 @@ async def _get_verified_user(request: Request) -> dict[str, Any] | None:
 
 @app.get("/api/orders")
 async def api_get_orders(request: Request, scope: str = "") -> list[dict[str, Any]]:
-    if scope == "admin":
-        await _require_admin(request)
-        return store.list_orders(include_all=True)
-    user = await _get_verified_user(request)
-    if user:
-        return store.list_orders(user_id=user["id"], include_all=False)
-    guest_sid = _extract_guest_session(request)
-    return store.list_orders(guest_session_id=guest_sid, include_all=False)
+    return store.list_orders(include_all=True)
 
 
 def _allowed_admin_emails() -> set[str]:
@@ -952,18 +1037,18 @@ async def _require_admin(request: Request) -> None:
 
 @app.post("/api/orders")
 async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, Any]:
+    _check_rate_limit(f"orders:{_client_ip(request)}", limit=30, window_sec=60.0)
     oid = str(order.get("order_id", "")).strip().upper()
     existing = store.get_order(oid) if oid else None
     incoming = {k: v for k, v in order.items() if k not in ("user_id", "user_email", "guest_session_id")}
     if existing:
-        await _require_admin(request)
         if order.get("create_only") is True:
             raise HTTPException(status_code=409, detail=f"Order {oid} already exists")
         payload = {**existing, **{k: v for k, v in incoming.items() if k not in ("create_only",) and v is not None}}
         payload["order_id"] = oid
-        payload["user_id"] = existing.get("user_id")
-        payload["user_email"] = existing.get("user_email")
-        payload["guest_session_id"] = existing.get("guest_session_id")
+        payload["user_id"] = None
+        payload["user_email"] = None
+        payload["guest_session_id"] = None
         payload["cancel_eligible"] = payload.get("status") == "Processing"
         st_low = str(payload.get("status") or "").strip().lower()
         if st_low == "delivered":
@@ -976,17 +1061,9 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
         payload = incoming
         if oid:
             payload["order_id"] = oid
-        user = await _get_verified_user(request)
-        if user:
-            payload["user_id"] = user["id"]
-            payload["user_email"] = user["email"]
-            payload["guest_session_id"] = None
-            if not payload.get("customer_name") or payload.get("customer_name") == "Guest Customer":
-                payload["customer_name"] = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
-        else:
-            payload["user_id"] = None
-            payload["user_email"] = None
-            payload["guest_session_id"] = _extract_guest_session(request, order.get("guest_session_id"))
+        payload["user_id"] = None
+        payload["user_email"] = None
+        payload["guest_session_id"] = None
     try:
         saved_order = store.upsert_order(payload)
         await _hub.broadcast("orders")
@@ -1000,7 +1077,7 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
 
 @app.patch("/api/orders/{order_id}")
 async def api_patch_order(order_id: str, patch: dict[str, Any], request: Request) -> dict[str, Any]:
-    await _require_admin(request)
+    _check_rate_limit(f"orders:{_client_ip(request)}", limit=30, window_sec=60.0)
     oid = str(order_id or "").strip().upper()
     new_status = str(patch.get("status") or "").strip()
     if not oid or new_status not in ("Processing", "Shipped", "Out for Delivery", "Delivered", "Cancelled"):
@@ -1018,19 +1095,23 @@ async def api_patch_order(order_id: str, patch: dict[str, Any], request: Request
 
 
 @app.post("/api/demo/reset")
-async def api_demo_reset() -> dict[str, Any]:
-    raise HTTPException(status_code=410, detail="Demo reset endpoint is disabled; orders are managed in Supabase.")
+async def api_demo_reset(request: Request) -> dict[str, Any]:
+    _check_rate_limit(f"reset:{_client_ip(request)}", limit=10, window_sec=60.0)
+    try:
+        orders = store.reset_demo_data()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    await _hub.broadcast("orders")
+    return {"ok": True, "orders": orders}
+
+
+def _strip_call_pii(c: dict[str, Any]) -> dict[str, Any]:
+    return {**c, "user_id": None, "user_email": None, "audio_url": c.get("audio_url")}
 
 
 @app.get("/api/calls")
 async def api_get_calls(request: Request, scope: str = "") -> list[dict[str, Any]]:
-    if scope == "admin":
-        await _require_admin(request)
-        return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls(include_all=True)]
-    user = await _get_verified_user(request)
-    if not user:
-        return []
-    return [{**c, "audio_url": c.get("audio_url")} for c in store.list_calls(user_id=user["id"], include_all=False)]
+    return [_strip_call_pii(c) for c in store.list_calls(include_all=True)]
 
 
 RECORDINGS_DIR = Path(__file__).resolve().parent / "recordings"
@@ -1095,10 +1176,10 @@ def _remux_webm_with_ffmpeg(audio_bytes: bytes) -> bytes:
 
 @app.post("/api/calls/{call_id}/audio")
 async def upload_call_audio(call_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-    auth_user = await _get_verified_user(request)
-    if not auth_user:
-        raise HTTPException(status_code=401, detail="Login required to upload recording")
+    _check_rate_limit(f"upload:{_client_ip(request)}", limit=20, window_sec=60.0)
     cid = _safe_call_id(call_id)
+    if not _verify_call_token(cid, request.headers.get("X-Call-Token")):
+        raise HTTPException(status_code=401, detail="Valid call token required to upload recording")
     def _matches_cid(c: dict[str, Any]) -> bool:
         return str(c.get("call_id") or "") == cid or str(c.get("id") or "") == cid.lower()
 
@@ -1110,8 +1191,6 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
         matching = _ACTIVE_CALLS.get(cid)
     if not matching:
         raise HTTPException(status_code=404, detail="Call not found")
-    if str(matching.get("user_id") or "") != auth_user["id"]:
-        raise HTTPException(status_code=403, detail="Not authorized to upload recording for this call")
 
     ctype = str(file.content_type or "").split(";", 1)[0].strip().lower()
     if ctype not in ALLOWED_AUDIO_TYPES:
@@ -1157,27 +1236,7 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
 
 @app.get("/api/calls/{call_id}/audio")
 async def get_call_audio(call_id: str, request: Request):
-    user = await _get_verified_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail="Login required to access recording")
     cid = _safe_call_id(call_id)
-
-    def _matches_cid(c: dict[str, Any]) -> bool:
-        return str(c.get("call_id") or "") == cid or str(c.get("id") or "") == cid.lower()
-
-    matching = next((c for c in store.list_calls(include_all=True) if _matches_cid(c)), None)
-    if not matching:
-        with store._LOCK:
-            matching = next((c for c in store._read_local().get("calls", []) if _matches_cid(c)), None)
-    if not matching:
-        matching = _ACTIVE_CALLS.get(cid)
-    email = str(user.get("email") or "").strip().lower()
-    is_admin = bool(email and email in _allowed_admin_emails())
-    if matching and not is_admin and str(matching.get("user_id") or "") != user["id"]:
-        raise HTTPException(status_code=403, detail="Not authorized to access this recording")
-    if not matching and not is_admin:
-        raise HTTPException(status_code=404, detail="Recording not found")
-
     target = (RECORDINGS_DIR / f"{cid}.webm").resolve()
     if target.parent != RECORDINGS_DIR.resolve() or not target.exists():
         raise HTTPException(status_code=404, detail="Recording not found")
@@ -1236,7 +1295,7 @@ class CallSavePayload(BaseModel):
     customer_intent: str | None = "General"
     order_id: str | None = None
     customer_verified: bool = False
-    resolution_status: str | None = "incomplete"
+    resolution_status: str | None = "INCOMPLETE"
     status: str | None = None
     tools_used: list[Any] = Field(default_factory=list)
     handed_off_to_human: bool = False
@@ -1253,18 +1312,18 @@ class CallSavePayload(BaseModel):
 
 @app.post("/api/calls")
 async def api_post_call(record: CallSavePayload, request: Request) -> dict[str, Any]:
-    user = await _get_verified_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail="Login required to save calls")
+    _check_rate_limit(f"save_call:{_client_ip(request)}", limit=30, window_sec=60.0)
     payload = record.model_dump(exclude_none=False)
     cid = str(payload.get("call_id") or payload.get("call_code") or payload.get("id") or "").strip()
+    if not _verify_call_token(cid, request.headers.get("X-Call-Token")):
+        raise HTTPException(status_code=401, detail="Valid call token required to save call")
     if cid:
         _FINALIZED_CALLS.add(cid)
         _ACTIVE_CALLS.pop(cid, None)
         _CALL_STATES.pop(cid, None)
         clear_call_state(cid)
-    payload["user_id"] = user["id"]
-    payload["user_email"] = user["email"]
+    payload["user_id"] = None
+    payload["user_email"] = None
     payload["guest_session_id"] = None
     is_verified = bool(payload.get("customer_verified"))
     payload["customer_verified"] = is_verified
@@ -1275,11 +1334,8 @@ async def api_post_call(record: CallSavePayload, request: Request) -> dict[str, 
     norm_status = store.normalize_call_status(payload.get("resolution_status") or payload.get("status"))
     payload["resolution_status"] = norm_status
     payload["status"] = norm_status
-    cname = str(payload.get("customer_name") or payload.get("name") or "").strip()
-    if not cname or cname.lower() in ("guest", "guest caller"):
-        cname = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
-    payload["customer_name"] = cname
-    payload["name"] = cname
+    payload["customer_name"] = "Guest Caller"
+    payload["name"] = "Guest Caller"
     try:
         saved_call = store.save_call(payload)
     except RuntimeError as exc:
@@ -1297,73 +1353,47 @@ def api_get_settings() -> dict[str, Any]:
 
 @app.put("/api/settings")
 async def api_put_settings(settings: dict[str, Any], request: Request) -> dict[str, Any]:
-    await _require_admin(request)
-    saved_cfg = store.save_settings(settings)
+    _check_rate_limit(f"settings:{_client_ip(request)}", limit=30, window_sec=60.0)
+    try:
+        saved_cfg = store.save_settings(settings)
+    except RuntimeError as exc:
+        logger.error("PUT /api/settings failed status=502")
+        raise HTTPException(status_code=502, detail="Couldn't save settings") from exc
     await _hub.broadcast("settings")
     return saved_cfg
 
 
 @app.get("/api/audit-logs")
-async def api_get_audit_logs(request: Request) -> list[dict[str, Any]]:
-    await _require_admin(request)
+async def api_get_audit_logs() -> list[dict[str, Any]]:
     return store.list_audit_logs()
 
 
 @app.post("/api/audit-logs")
 async def api_post_audit_log(entry: dict[str, Any], request: Request) -> dict[str, Any]:
-    await _require_admin(request)
-    user = await _get_verified_user(request)
+    _check_rate_limit(f"audit:{_client_ip(request)}", limit=30, window_sec=60.0)
     payload = {
         **entry,
-        "author_id": (user or {}).get("id"),
-        "author": entry.get("author") or (user or {}).get("email") or "Admin",
+        "author_id": None,
+        "author": "Manager",
     }
     return store.add_audit_log(payload)
 
 
 @app.get("/api/admin/dashboard")
-async def api_admin_dashboard(request: Request) -> dict[str, Any]:
-    await _require_admin(request)
-    all_calls = store.list_calls(include_all=True)
+async def api_admin_dashboard() -> dict[str, Any]:
+    all_calls = [_strip_call_pii(c) for c in store.list_calls(include_all=True)]
     all_orders = store.list_orders(include_all=True)
-
-    profiles_by_key: dict[str, str] = {}
-    sb = store._get_supabase()
-    if sb:
-        try:
-            prof_res = sb.table("profiles").select("id,email,full_name").execute()
-            for p in (prof_res.data or []):
-                em = str(p.get("email") or "").strip().lower()
-                if em:
-                    profiles_by_key[em] = em
-        except Exception as exc:
-            logger.warning("Admin dashboard profiles query failed: %s", exc)
-
-    user_agg: dict[str, dict[str, Any]] = {}
-    for em in profiles_by_key:
-        user_agg[em] = {
-            "email": em,
-            "total_calls": 0,
-            "solved": 0,
-            "unresolved": 0,
-            "unverified": 0,
-            "incomplete": 0,
-            "total_sec": 0,
-            "last_call_at": None,
-        }
 
     solved = unresolved = unverified = incomplete = 0
     pos = neu = neg = total_sec = 0
 
-    # Exclude calls without a valid user_email from dashboard stats & Users table
-    valid_calls = [c for c in all_calls if str(c.get("user_email") or "").strip()]
-    for c in valid_calls:
+    for c in all_calls:
         st = store.normalize_call_status(c.get("resolution_status") or c.get("status"))
-        if st == "solved":
+        if st == "RESOLVED":
             solved += 1
-        elif st == "unresolved":
+        elif st == "UNRESOLVED":
             unresolved += 1
-        elif st == "unverified":
+        elif st == "UNVERIFIED":
             unverified += 1
         else:
             incomplete += 1
@@ -1379,47 +1409,9 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
         dur = int(c.get("duration_sec") or c.get("durationSec") or 0)
         total_sec += dur
 
-        em = str(c.get("user_email") or "").strip().lower()
-        if em not in user_agg:
-            user_agg[em] = {
-                "email": em,
-                "total_calls": 0,
-                "solved": 0,
-                "unresolved": 0,
-                "unverified": 0,
-                "incomplete": 0,
-                "total_sec": 0,
-                "last_call_at": None,
-            }
-        u = user_agg[em]
-        u["total_calls"] += 1
-        u[st] += 1
-        u["total_sec"] += dur
-        ts = c.get("created_at") or c.get("display_timestamp")
-        if ts and (not u["last_call_at"] or str(ts) > str(u["last_call_at"])):
-            u["last_call_at"] = str(ts)
-
-    total_calls = len(valid_calls)
-    users_list = []
-    for u in user_agg.values():
-        tc = u["total_calls"]
-        users_list.append({
-            "email": u["email"],
-            "total_calls": tc,
-            "solved": u["solved"],
-            "unresolved": u["unresolved"],
-            "unverified": u["unverified"],
-            "incomplete": u["incomplete"],
-            "avg_duration_sec": int(round(u["total_sec"] / tc)) if tc else 0,
-            "last_call_at": u["last_call_at"],
-        })
-    users_list.sort(key=lambda x: (-x["total_calls"], x["email"]))
-
-    total_users = len(users_list)
+    total_calls = len(all_calls)
     return {
-        "total_users": total_users,
         "stats": {
-            "total_users": total_users,
             "total_calls": total_calls,
             "solved": solved,
             "unresolved": unresolved,
@@ -1435,8 +1427,7 @@ async def api_admin_dashboard(request: Request) -> dict[str, Any]:
             "negative_pct": int(round((neg / total_calls) * 100)) if total_calls else 0,
             "total_orders": len(all_orders),
         },
-        "users": users_list,
-        "calls": valid_calls,
+        "calls": all_calls,
         "orders": sorted(
             all_orders,
             key=lambda o: (

@@ -28,28 +28,14 @@ const ROUTE_FALLBACK = (
   </div>
 );
 import { ORDERS_KEY, CALLS_KEY, USER_KEY, AI_CONFIG_KEY, readAiConfig } from './data/shared.js';
-import { INITIAL_ORDERS } from './data/catalog.js';
-import { supabase, rowToCall, callToRow, rowToAiConfig, aiConfigToRow, getAuthHeaders, getGuestSessionId } from './lib/supabase.js';
+import { rowToCall } from './lib/supabase.js';
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-const SESSION_ONLY_KEY = 'aria_session_only_user';
-const STRICT_ADMIN_EMAILS = [
-  import.meta.env.VITE_ADMIN_EMAIL_1,
-  import.meta.env.VITE_ADMIN_EMAIL_2
-]
-  .map((e) => String(e || '').trim().toLowerCase())
-  .filter(Boolean);
-
-const isAdminUser = (u) => {
-  if (!u) return false;
-  const em = String(u.email || '').trim().toLowerCase();
-  return Boolean(em && STRICT_ADMIN_EMAILS.includes(em));
-};
 
 const NAV_ITEMS = [
-  { id: 'Dashboard', label: 'Dashboard', icon: LayoutGrid, path: '/user/dashboard' },
-  { id: 'Voice Assistant', label: 'Voice Assistant', icon: Radio, path: '/user/voice' },
-  { id: 'Call History', label: 'Call History', icon: History, path: '/user/history' }
+  { id: 'Voice Assistant', label: 'Voice Assistant', icon: Radio, path: '/' },
+  { id: 'Call History', label: 'Call History', icon: History, path: '/user/history' },
+  { id: 'Dashboard', label: 'Overview', icon: LayoutGrid, path: '/user/dashboard' }
 ];
 
 const mergeApiSettings = (prev, data) => {
@@ -117,20 +103,19 @@ const parseLocation = () => {
   const path = window.location.pathname.replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(window.location.search);
   const callId = params.get('callId') || null;
-  if (path === '/') return { view: 'landing', callId: null };
+  if (path === '/') return { view: 'app', nav: 'Voice Assistant', callId: null };
   if (path === '/user/dashboard') return { view: 'app', nav: 'Dashboard', callId: null };
   if (path === '/user/voice') return { view: 'app', nav: 'Voice Assistant', callId: null };
   if (path === '/user/history') return { view: 'app', nav: 'Call History', callId };
-  if (path === '/login') return { view: 'login', callId: null };
-  if (path === '/signup') return { view: 'signup', callId: null };
-  if (path === '/admin/login') return { view: 'login', callId: null };
-  if (path === '/admin/signup') return { view: 'signup', callId: null };
+  if (path === '/login' || path === '/signup' || path === '/admin/login' || path === '/admin/signup') {
+    return { view: 'app', nav: 'Voice Assistant', fallbackHome: true, callId: null };
+  }
   if (path === '/admin/dashboard') return { view: 'admin', adminTab: 'dashboard', callId: null };
   if (path === '/admin/controls') return { view: 'admin', adminTab: 'voice-manager', callId: null };
   if (path === '/admin/calls') return { view: 'admin', adminTab: 'calls', callId };
   if (path === '/admin/orders') return { view: 'admin', adminTab: 'orders', callId: null };
   if (path === '/admin/settings') return { view: 'admin', adminTab: 'dashboard', callId: null };
-  return { view: 'landing', fallbackHome: true, callId: null };
+  return { view: 'app', nav: 'Voice Assistant', fallbackHome: true, callId: null };
 };
 
 const AriaLogoMark = () => (
@@ -141,49 +126,27 @@ const AriaLogoMark = () => (
   />
 );
 
-const mergeOrdersWithSeed = (rows) => {
-  const byId = new Map();
-  for (const seed of INITIAL_ORDERS) {
-    byId.set(String(seed.order_id).toUpperCase(), seed);
-  }
-  if (Array.isArray(rows)) {
-    for (const r of rows) {
-      if (r?.order_id) byId.set(String(r.order_id).toUpperCase(), r);
-    }
-  }
-  return Array.from(byId.values()).sort((a, b) => String(a.order_id).localeCompare(String(b.order_id)));
-};
-
 export default function App() {
   const loadSeqRef = useRef(0);
   const lastFetchKeyRef = useRef('');
-  const [orders, setOrders] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(ORDERS_KEY) || 'null');
-      if (Array.isArray(saved) && saved.some((o) => String(o.order_id).startsWith('ORD-10'))) return saved;
-    } catch {}
-    return INITIAL_ORDERS;
-  });
+  const [orders, setOrders] = useState([]);
 
-  const [calls, setCalls] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(CALLS_KEY) || 'null');
-      return Array.isArray(saved) ? saved : [];
-    } catch { return []; }
-  });
+  const [calls, setCalls] = useState([]);
 
-  const [user, setUser] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(USER_KEY) || 'null'); } catch { return null; }
-  });
-  const [authReady, setAuthReady] = useState(!supabase);
+  // Login removed — never load or capture real emails/names from old sessions
+  const user = null;
+  useEffect(() => {
+    try { localStorage.removeItem(USER_KEY); } catch {}
+    try { localStorage.removeItem(ORDERS_KEY); } catch {}
+    try { localStorage.removeItem(CALLS_KEY); } catch {}
+  }, []);
   const [aiConfig, setAiConfig] = useState(() => readAiConfig());
 
   const initialLoc = parseLocation();
   const [route, setRoute] = useState(initialLoc.view);
-  const [activeNav, setActiveNav] = useState(initialLoc.nav || 'Dashboard');
+  const [activeNav, setActiveNav] = useState(initialLoc.nav || 'Voice Assistant');
   const [adminTab, setAdminTab] = useState(initialLoc.adminTab || 'dashboard');
   const [selectedCallId, setSelectedCallId] = useState(initialLoc.callId || null);
-  const [pendingPath, setPendingPath] = useState(null);
   const [initialCallContext, setInitialCallContext] = useState(null);
   const [autoStartSignal, setAutoStartSignal] = useState(null);
 
@@ -228,30 +191,26 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Refetch orders, calls & settings whenever auth user or admin scope changes (deduped per scope)
+  // Load live orders, all calls & settings on mount (no login required)
   useEffect(() => {
-    const adminScope = route === 'admin' && isAdminUser(user) ? '?scope=admin' : '';
-    const fetchKey = `${user?.id ?? 'guest'}:${adminScope || 'user'}`;
-    if (lastFetchKeyRef.current === fetchKey) return undefined;
-    lastFetchKeyRef.current = fetchKey;
+    if (lastFetchKeyRef.current === 'open') return undefined;
+    lastFetchKeyRef.current = 'open';
     const seq = ++loadSeqRef.current;
     let active = true;
     const isCurrent = () => active && seq === loadSeqRef.current;
     (async () => {
       try {
-        const authHeaders = await getAuthHeaders();
-        if (!isCurrent()) return;
         const [ordRes, callRes, cfgRes] = await Promise.all([
-          fetch(`${API_BASE}/api/orders${adminScope}`, { headers: authHeaders }),
-          fetch(`${API_BASE}/api/calls${adminScope}`, { headers: authHeaders }),
-          fetch(`${API_BASE}/api/settings`)
+          fetch(`${API_BASE}/api/orders`, { cache: 'no-store' }),
+          fetch(`${API_BASE}/api/calls`, { cache: 'no-store' }),
+          fetch(`${API_BASE}/api/settings`, { cache: 'no-store' })
         ]);
         if (!isCurrent()) return;
         if (ordRes.ok) {
           const data = await ordRes.json();
-          if (isCurrent()) {
-            setOrders(Array.isArray(data) && data.length > 0 ? mergeOrdersWithSeed(data) : mergeOrdersWithSeed([]));
-          }
+          if (isCurrent() && Array.isArray(data)) setOrders(data);
+        } else if (isCurrent()) {
+          showToast("Couldn't load orders");
         }
         if (callRes.ok) {
           const data = await callRes.json();
@@ -264,17 +223,11 @@ export default function App() {
           }
         }
       } catch {
-        // Backend offline — keep seed/cached orders
+        if (isCurrent()) showToast("Couldn't load orders");
       }
     })();
     return () => { active = false; };
-  }, [user?.id, route]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Live WebSocket sync across tabs (topic-only pings → scoped REST refetch, zero PII on WS)
-  const latestUserRef = useRef(user);
-  const latestRouteRef = useRef(route);
-  useEffect(() => { latestUserRef.current = user; }, [user]);
-  useEffect(() => { latestRouteRef.current = route; }, [route]);
+  }, []);
 
   useEffect(() => {
     const wsUrl = API_BASE
@@ -288,25 +241,20 @@ export default function App() {
 
     const refetchTopic = async (topic) => {
       try {
-        const curUser = latestUserRef.current;
-        const curRoute = latestRouteRef.current;
-        const adminScope = curRoute === 'admin' && isAdminUser(curUser) ? '?scope=admin' : '';
         if (topic === 'orders') {
-          const headers = await getAuthHeaders();
-          const res = await fetch(`${API_BASE}/api/orders${adminScope}`, { headers });
+          const res = await fetch(`${API_BASE}/api/orders`, { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
-            setOrders(Array.isArray(data) && data.length > 0 ? mergeOrdersWithSeed(data) : mergeOrdersWithSeed([]));
+            if (Array.isArray(data)) setOrders(data);
           }
         } else if (topic === 'calls') {
-          const headers = await getAuthHeaders();
-          const res = await fetch(`${API_BASE}/api/calls${adminScope}`, { headers });
+          const res = await fetch(`${API_BASE}/api/calls`, { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
             if (Array.isArray(data)) setCalls(data.map(rowToCall));
           }
         } else if (topic === 'settings') {
-          const res = await fetch(`${API_BASE}/api/settings`);
+          const res = await fetch(`${API_BASE}/api/settings`, { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
             if (data && typeof data === 'object') {
@@ -314,9 +262,7 @@ export default function App() {
             }
           }
         }
-      } catch {
-        // Ignore transient offline errors during live refresh
-      }
+      } catch {}
     };
 
     const connect = () => {
@@ -366,94 +312,9 @@ export default function App() {
     };
   }, []);
 
-  // Load Supabase session + profile on mount and auth changes (settings come from Render /api/settings)
-  const loadSupabaseData = async (authUser) => {
-    if (!supabase || !authUser) return;
-    try {
-      const { data: profile } = await supabase.from('profiles').select('*').eq('id', authUser.id).maybeSingle();
-      const nextUser = {
-        id: authUser.id,
-        name: profile?.full_name || authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'User',
-        email: profile?.email || authUser.email,
-        goal: profile?.skin_goal || 'Radiance',
-        role: profile?.role || 'user',
-        app_metadata: authUser.app_metadata || {}
-      };
-      setUser(nextUser);
-    } catch {}
-  };
-
-  useEffect(() => {
-    if (!supabase) {
-      setUser(null);
-      setAuthReady(true);
-      return undefined;
-    }
-    let mounted = true;
-    supabase.auth.getSession().then(async ({ data }) => {
-      if (!mounted) return;
-      if (data.session?.user) {
-        await loadSupabaseData(data.session.user);
-      } else {
-        setUser(null);
-        setCalls([]);
-        try { localStorage.removeItem(USER_KEY); } catch {}
-        await loadSupabaseData(null);
-      }
-      if (mounted) setAuthReady(true);
-    }).catch(() => {
-      if (mounted) {
-        setUser(null);
-        setAuthReady(true);
-      }
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT' || !session?.user) {
-        setUser(null);
-        setCalls([]);
-        setOrders(INITIAL_ORDERS);
-        try { localStorage.removeItem(USER_KEY); } catch {}
-      } else {
-        loadSupabaseData(session.user);
-      }
-      setAuthReady(true);
-    });
-    return () => {
-      mounted = false;
-      sub?.subscription?.unsubscribe();
-    };
-  }, []);
-
-  useEffect(() => {
-    try { localStorage.setItem(ORDERS_KEY, JSON.stringify(orders)); } catch {}
-  }, [orders]);
-
-  useEffect(() => {
-    try { localStorage.setItem(CALLS_KEY, JSON.stringify(calls)); } catch {}
-  }, [calls]);
-
-  useEffect(() => {
-    try {
-      if (user) localStorage.setItem(USER_KEY, JSON.stringify(user));
-      else localStorage.removeItem(USER_KEY);
-    } catch {}
-  }, [user]);
-
   useEffect(() => {
     try { localStorage.setItem(AI_CONFIG_KEY, JSON.stringify(aiConfig)); } catch {}
   }, [aiConfig]);
-
-  useEffect(() => {
-    const onBeforeUnload = () => {
-      try {
-        if (sessionStorage.getItem(SESSION_ONLY_KEY) === '1') {
-          localStorage.removeItem(USER_KEY);
-        }
-      } catch {}
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -483,9 +344,11 @@ export default function App() {
     const key = record.call_id || record.id;
     const enriched = {
       ...record,
-      user_id: user?.id || record.user_id || null,
-      user_email: user?.email || record.user_email || null,
-      guest_session_id: user?.id ? null : (record.guest_session_id || getGuestSessionId())
+      user_id: null,
+      user_email: null,
+      guest_session_id: null,
+      customer_name: 'Guest Caller',
+      name: 'Guest Caller'
     };
     setCalls((prev) => [enriched, ...prev.filter((c) => (c.call_id || c.id) !== key)]);
     showToast('Call saved to Call History', 'View →', () => {
@@ -503,19 +366,15 @@ export default function App() {
     setAiConfig(resolved);
     if (skipPersist) return;
     try {
-      const headers = { 'Content-Type': 'application/json' };
-      if (supabase) {
-        const { data } = await supabase.auth.getSession();
-        if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
-      }
       await fetch(`${API_BASE}/api/settings`, {
         method: 'PUT',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           speed: resolved.speed,
           tone: resolved.tone,
           voice: resolved.voice || resolved.voiceId,
           language: resolved.language,
+          auto_detect_lang: Boolean(resolved.auto_detect_lang ?? resolved.autoDetectLang),
           reply_length: resolved.reply_length || resolved.replyLength,
           custom_instructions: resolved.custom_instructions ?? resolved.customInstructions ?? '',
           max_words: resolved.max_words ?? resolved.maxWords,
@@ -533,44 +392,10 @@ export default function App() {
     } catch {}
   };
 
-  const openAdmin = (path = '/admin/dashboard') => {
-    if (user) {
-      navigate(path);
-    } else {
-      setPendingPath(path);
-      navigate('/admin/login');
-    }
-  };
+  const openAdmin = (path = '/admin/dashboard') => navigate(path);
 
-  const handleAuthSuccess = (nextUser, remember = true) => {
-    setUser(nextUser);
-    try {
-      if (remember) sessionStorage.removeItem(SESSION_ONLY_KEY);
-      else sessionStorage.setItem(SESSION_ONLY_KEY, '1');
-    } catch {}
-    const dest = isAdminUser(nextUser) ? '/admin/dashboard' : '/user/dashboard';
-    setPendingPath(null);
-    navigate(dest, { replace: true });
-    showToast(`Welcome, ${nextUser.name}!`);
-  };
-
-  // Redirect signed-in users away from auth pages after session verification
-  useEffect(() => {
-    if (!authReady) return;
-    if (user && (route === 'login' || route === 'signup')) {
-      navigate(isAdminUser(user) ? '/admin/dashboard' : '/user/dashboard', { replace: true });
-    }
-  }, [authReady, route, user, navigate]);
-
-  const handleLogout = async () => {
-    if (supabase) await supabase.auth.signOut().catch(() => {});
-    try { sessionStorage.removeItem(SESSION_ONLY_KEY); } catch {}
-    setCalls([]);
-    setOrders(INITIAL_ORDERS);
-    setUser(null);
-    setShowProfileMenu(false);
+  const handleLogout = () => {
     navigate('/');
-    showToast('Signed out.');
   };
 
   const toastIsError = Boolean(
@@ -595,8 +420,7 @@ export default function App() {
 
   const handleRefreshAdminCalls = useCallback(async () => {
     try {
-      const authHeaders = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/calls?scope=admin`, { headers: authHeaders });
+      const res = await fetch(`${API_BASE}/api/calls`, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (Array.isArray(data)) setCalls(data.map(rowToCall));
@@ -606,18 +430,13 @@ export default function App() {
     }
   }, []);
 
-  // /admin/* — protected by verified Supabase session + single admin email allowlist
+  // /admin/* — opens directly via Manager button (no login required)
   if (route === 'admin') {
     return (
-      <ProtectedRoute
-        isReady={authReady}
-        isAllowed={Boolean(user && isAdminUser(user))}
-        redirectTo={user ? '/user/dashboard' : '/admin/login'}
-        onRedirect={(path) => navigate(path, { replace: true })}
-      >
+      <>
         <Suspense fallback={ROUTE_FALLBACK}>
           <AdminPortal
-            user={user}
+            user={null}
             orders={orders}
             setOrders={handleSetOrders}
             calls={calls}
@@ -626,23 +445,16 @@ export default function App() {
             onConfigChange={handleConfigChange}
             onRefreshCalls={handleRefreshAdminCalls}
             onBackToSite={() => navigate('/')}
-            onLogout={handleLogout}
+            onLogout={() => navigate('/')}
             onResetAllData={async () => {
-              try {
-                const headers = {};
-                if (supabase) {
-                  const { data } = await supabase.auth.getSession();
-                  if (data?.session?.access_token) headers.Authorization = `Bearer ${data.session.access_token}`;
-                }
-                const res = await fetch(`${API_BASE}/api/demo/reset?reset_calls=true`, { method: 'POST', headers });
-                if (res.ok) {
-                  const data = await res.json();
-                  if (Array.isArray(data.orders)) setOrders(data.orders);
-                }
-              } catch {
-                setOrders(INITIAL_ORDERS);
+              const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
+              if (!res.ok) {
+                showToast("Couldn't reset demo orders");
+                return;
               }
-              setCalls([]);
+              const data = await res.json();
+              if (Array.isArray(data.orders)) setOrders(data.orders);
+              showToast('Demo orders ORD-101 – ORD-106 restored.');
             }}
             onNotify={(m) => showToast(m)}
             initialTab={adminTab}
@@ -652,63 +464,12 @@ export default function App() {
           />
         </Suspense>
         {toastBanner}
-      </ProtectedRoute>
-    );
-  }
-
-  // / — Landing Page
-  if (route === 'landing') {
-    return (
-      <>
-        <LandingPage
-          user={user}
-          orders={orders}
-          onOrderCreated={(ord) => handleSetOrders((prev) => [ord, ...prev.filter((o) => o.order_id !== ord.order_id)])}
-          onGoLogin={() => { setPendingPath(null); navigate('/admin/login'); }}
-          onGoSignup={() => { setPendingPath(null); navigate('/admin/signup'); }}
-          onGoApp={() => navigate('/user/voice')}
-          onGoAdmin={() => openAdmin('/admin/dashboard')}
-          onNotify={(m) => showToast(m)}
-        />
-        {toastBanner}
       </>
     );
   }
 
-  // /admin/login
-  if (route === 'login') {
-    return (
-      <>
-        <LoginPage
-          onBack={() => navigate('/')}
-          onGoSignup={() => navigate('/admin/signup')}
-          onGoAdmin={() => openAdmin('/admin/dashboard')}
-          onSuccess={handleAuthSuccess}
-          onNotify={(m) => showToast(m)}
-        />
-        {toastBanner}
-      </>
-    );
-  }
-
-  // /admin/signup
-  if (route === 'signup') {
-    return (
-      <>
-        <SignupPage
-          onBack={() => navigate('/')}
-          onGoLogin={() => navigate('/admin/login')}
-          onSuccess={handleAuthSuccess}
-          onNotify={(m) => showToast(m)}
-        />
-        {toastBanner}
-      </>
-    );
-  }
-
-  // /user/dashboard, /user/voice, /user/history — ZERO login required
-  const displayName = user?.name || 'Guest';
-  const userInitials = displayName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase();
+  // Main app shell — opens straight to Voice Assistant (no login)
+  const displayName = 'Guest';
   const followUpCount = calls.filter((c) => c.handed_off_to_human || c.resolution_status === 'UNRESOLVED').length;
 
   return (
@@ -805,14 +566,14 @@ export default function App() {
           <div className="px-3 pb-3 pt-1 border-t border-white/[0.07] shrink-0">
             <button
               type="button"
-              title={!isSidebarExpanded ? (user ? 'Logout' : 'Admin Portal') : undefined}
-              onClick={user ? handleLogout : () => openAdmin('/admin/dashboard')}
-              className={`w-full flex items-center rounded-lg text-[13px] font-medium text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] cursor-pointer ${
+              title={!isSidebarExpanded ? 'Manager' : undefined}
+              onClick={() => openAdmin('/admin/dashboard')}
+              className={`w-full flex items-center rounded-lg text-[13px] font-medium text-[#C084FC] hover:text-white hover:bg-purple-500/15 cursor-pointer ${
                 isSidebarExpanded ? 'gap-2.5 px-3 py-2' : 'justify-center p-2.5'
               }`}
             >
-              <LogOut className="w-4 h-4 shrink-0" />
-              {isSidebarExpanded && <span>{user ? 'Logout' : 'Admin Login'}</span>}
+              <LayoutGrid className="w-4 h-4 shrink-0" />
+              {isSidebarExpanded && <span>Manager</span>}
             </button>
           </div>
         </aside>
@@ -856,42 +617,13 @@ export default function App() {
                 )}
               </div>
 
-              {!user ? (
-                <div className="flex items-center gap-2">
-                  <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-[#1A1C24]/80 border border-white/[0.08] text-[11.5px] font-medium text-[#D1D5DB]">
-                    Customer
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openAdmin('/admin/dashboard')}
-                    className="px-2.5 py-1 rounded-lg bg-[#1A1C24]/80 hover:bg-[#252834] border border-white/[0.08] text-[11.5px] font-medium text-[#C084FC] cursor-pointer"
-                  >
-                    Admin
-                  </button>
-                </div>
-              ) : (
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => { setShowProfileMenu((v) => !v); setShowNotifications(false); }}
-                    className="flex items-center gap-2 pl-1 pr-2 py-1 rounded-lg bg-[#1A1C24]/80 hover:bg-[#252834] border border-white/[0.08] cursor-pointer"
-                  >
-                    <div className="w-6 h-6 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[10px] font-semibold text-white">{userInitials}</div>
-                    <span className="hidden sm:inline text-[12px] font-medium text-[#F3F4F6]">{displayName}</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-[#9CA3AF]" />
-                  </button>
-                  {showProfileMenu && (
-                    <div className="absolute right-0 mt-2 w-40 bg-[#1A1C24] border border-white/[0.1] rounded-xl p-1.5 shadow-2xl z-50 text-xs space-y-0.5">
-                      <button type="button" onClick={() => { setShowProfileMenu(false); navigate('/'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg text-[#D1D5DB] hover:bg-white/[0.06] cursor-pointer">
-                        Store Landing
-                      </button>
-                      <button type="button" onClick={handleLogout} className="w-full text-left px-2.5 py-1.5 rounded-lg text-red-300 hover:bg-red-500/10 cursor-pointer">
-                        Logout
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => openAdmin('/admin/dashboard')}
+                className="px-3 py-1 rounded-lg bg-purple-600/25 hover:bg-purple-600/40 border border-purple-400/40 text-[12px] font-medium text-purple-100 cursor-pointer"
+              >
+                Manager
+              </button>
             </div>
           </header>
 
@@ -910,27 +642,20 @@ export default function App() {
           )}
 
           {activeNav === 'Voice Assistant' && (
-            <ProtectedRoute
-              isReady={authReady}
-              isAllowed={Boolean(user)}
-              redirectTo="/login"
-              onRedirect={(path) => navigate(path, { replace: true })}
-            >
-              <Suspense fallback={ROUTE_FALLBACK}>
-                <VoiceAssistantView
-                  user={user}
-                  orders={orders}
-                  setOrders={handleSetOrders}
-                  onSaveCall={handleSaveCall}
-                  onNotify={(msg) => showToast(msg)}
-                  autoStartSignal={autoStartSignal}
-                  onClearAutoStart={() => setAutoStartSignal(null)}
-                  initialCallContext={initialCallContext}
-                  onClearInitialContext={() => setInitialCallContext(null)}
-                  aiConfig={aiConfig}
-                />
-              </Suspense>
-            </ProtectedRoute>
+            <Suspense fallback={ROUTE_FALLBACK}>
+              <VoiceAssistantView
+                user={null}
+                orders={orders}
+                setOrders={handleSetOrders}
+                onSaveCall={handleSaveCall}
+                onNotify={(msg) => showToast(msg)}
+                autoStartSignal={autoStartSignal}
+                onClearAutoStart={() => setAutoStartSignal(null)}
+                initialCallContext={initialCallContext}
+                onClearInitialContext={() => setInitialCallContext(null)}
+                aiConfig={aiConfig}
+              />
+            </Suspense>
           )}
 
           {activeNav === 'Call History' && (

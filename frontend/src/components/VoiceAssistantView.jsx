@@ -16,11 +16,11 @@ import {
   ShieldAlert,
   Package,
   Terminal,
+  RotateCcw,
   Clock,
   Loader2
 } from 'lucide-react';
 
-import { getAuthHeaders, getGuestSessionId } from '../lib/supabase.js';
 import { VOICES } from '../data/shared.js';
 
 const getVoiceMeta = (cfg) => {
@@ -263,6 +263,7 @@ export default function VoiceAssistantView({
   const [lastAudioUrl, setLastAudioUrl] = useState(null);
   const [isSavingCall, setIsSavingCall] = useState(false);
   const [micSensitivity, setMicSensitivity] = useState('Normal');
+  const [resettingDemo, setResettingDemo] = useState(false);
 
   const callActive = !['idle', 'ended', 'transferred', 'saved'].includes(callPhase);
 
@@ -278,6 +279,7 @@ export default function VoiceAssistantView({
   const verifiedOrderRef = useRef(null);
   const handoffRef = useRef(null);
   const callIdRef = useRef(null);
+  const callTokenRef = useRef('');
   const callDurationRef = useRef(0);
   const callStartMsRef = useRef(0);
   const vadThresholdsRef = useRef(MIC_PRESETS.Normal);
@@ -352,8 +354,7 @@ export default function VoiceAssistantView({
     if (ordersInFlightRef.current) return;
     ordersInFlightRef.current = true;
     try {
-      const headers = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/orders`, { headers, signal, cache: 'no-store' });
+      const res = await fetch(`${API_BASE}/api/orders`, { signal, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (Array.isArray(data)) setOrdersRef.current?.(data);
@@ -664,6 +665,13 @@ export default function VoiceAssistantView({
       : [];
     const guestSid = null;
 
+    const resStatusUpper = (() => {
+      const s = String(finalStatus || disposition || '').trim().toLowerCase();
+      if (s === 'solved' || s === 'resolved' || s === 'completed') return 'RESOLVED';
+      if (s === 'unverified') return 'UNVERIFIED';
+      if (handoff || s === 'unresolved' || s.includes('transfer')) return 'UNRESOLVED';
+      return 'INCOMPLETE';
+    })();
     // Structured schema matching strict 4-status contract
     const record = {
       call_id: code,
@@ -674,11 +682,11 @@ export default function VoiceAssistantView({
       customer_intent: intentCode,
       order_id: finalOrder?.order_id ? String(finalOrder.order_id).trim().toUpperCase() : null,
       customer_verified: Boolean(finalOrder),
-      resolution_status: resolutionStatus,
+      resolution_status: resStatusUpper,
       tools_used: toolNames,
       handed_off_to_human: Boolean(handoff),
       language: cfg.language,
-      customer_sentiment: resolutionStatus === 'unverified' || handoff ? 'NEGATIVE' : resolutionStatus === 'solved' ? 'POSITIVE' : 'NEUTRAL',
+      customer_sentiment: resolutionStatus === 'UNVERIFIED' || resolutionStatus === 'unverified' || handoff ? 'NEGATIVE' : (resolutionStatus === 'RESOLVED' || resolutionStatus === 'solved') ? 'POSITIVE' : 'NEUTRAL',
       voice_settings: {
         speed: cfg.speed,
         tone: cfg.tone,
@@ -692,16 +700,16 @@ export default function VoiceAssistantView({
       id: code.toLowerCase(),
       callCode: code,
       name: callerName,
-      status: resolutionStatus,
+      status: resStatusUpper,
       type: 'completed',
       durationSec: computedDurationSec,
       duration_sec: computedDurationSec,
       timestamp,
       isTicking: false,
       avatarType: 'initials',
-      aiStatus: handoff || resolutionStatus === 'unverified' ? 'Flagged' : 'Summary',
-      sentiment: resolutionStatus === 'unverified' || handoff ? 'Negative' : resolutionStatus === 'solved' ? 'Positive' : 'Neutral',
-      aiQualityScore: handoff ? 80 : resolutionStatus === 'unverified' ? 65 : 92,
+      aiStatus: handoff || resolutionStatus === 'UNVERIFIED' || resolutionStatus === 'unverified' ? 'Flagged' : 'Summary',
+      sentiment: handoff || resolutionStatus === 'UNVERIFIED' || resolutionStatus === 'unverified' ? 'Negative' : (resolutionStatus === 'RESOLVED' || resolutionStatus === 'solved') ? 'Positive' : 'Neutral',
+      aiQualityScore: handoff ? 80 : (resolutionStatus === 'UNVERIFIED' || resolutionStatus === 'unverified') ? 65 : 92,
       summary,
       toolsUsed: finalTools,
       actionItems,
@@ -746,12 +754,12 @@ export default function VoiceAssistantView({
     setIsSavingCall(true);
     try {
       // 1. Create the call row FIRST so subsequent audio upload can update audio_url
-      const authHeaders = await getAuthHeaders();
+      const tokenHeaders = callTokenRef.current ? { 'X-Call-Token': callTokenRef.current } : {};
       let dbSaveOk = false;
       try {
         const saveRes = await fetch(`${API_BASE}/api/calls`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...authHeaders },
+          headers: { 'Content-Type': 'application/json', ...tokenHeaders },
           body: JSON.stringify(apiPayload)
         });
         if (!saveRes.ok) {
@@ -784,7 +792,7 @@ export default function VoiceAssistantView({
           fd.append('file', recordedBlob, `${code}.webm`);
           const upRes = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(code)}/audio`, {
             method: 'POST',
-            headers: authHeaders,
+            headers: tokenHeaders,
             body: fd
           });
           if (!upRes.ok) {
@@ -857,10 +865,10 @@ export default function VoiceAssistantView({
     streamDoneRef.current = false;
     let clientFirstAudioMs = null;
     try {
-      const authHeaders = await getAuthHeaders();
+      const tokenHeaders = callTokenRef.current ? { 'X-Call-Token': callTokenRef.current } : {};
       const res = await fetch(`${API_BASE}/api/voice/turn/stream`, {
         method: 'POST',
-        headers: authHeaders,
+        headers: tokenHeaders,
         body: form,
         signal: controller.signal
       });
@@ -1240,9 +1248,27 @@ export default function VoiceAssistantView({
     } catch (err) {
       console.warn('AudioContext start/resume failed:', err);
     }
-    const newCallId = `CALL-${Date.now().toString(36).toUpperCase()}-${(crypto.randomUUID?.().slice(0, 4) ?? Math.random().toString(36).slice(2, 6)).toUpperCase()}`;
+    let newCallId = `CALL-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    let newCallToken = '';
+    try {
+      const startRes = await fetch(`${API_BASE}/api/calls/start`, { method: 'POST' });
+      if (!startRes.ok) throw new Error(`HTTP ${startRes.status}`);
+      const startData = await startRes.json();
+      if (startData?.call_id && startData?.call_token) {
+        newCallId = startData.call_id;
+        newCallToken = startData.call_token;
+      }
+    } catch (err) {
+      setErrorBanner(`Couldn't start call (${err?.message || 'backend offline'}).`);
+      setCallPhase('idle');
+      callPhaseRef.current = 'idle';
+      callActiveRef.current = false;
+      setStatus('Idle');
+      return;
+    }
     setCallId(newCallId);
     callIdRef.current = newCallId;
+    callTokenRef.current = newCallToken;
     callStartMsRef.current = Date.now();
     setCallDurationSec(0);
     setIsMuted(false);
@@ -1299,14 +1325,11 @@ export default function VoiceAssistantView({
     transcriptRef.current = initialLine;
     setTranscript(initialLine);
     try {
-      const authHeaders = await getAuthHeaders();
-      const rawAuth = authHeaders?.Authorization || '';
-      const accessToken = rawAuth.toLowerCase().startsWith('bearer ') ? rawAuth.slice(7).trim() : '';
-      if (accessToken) {
+      if (callTokenRef.current) {
         window.__ariaSendWs?.({
           type: 'call_start',
           call_id: callIdRef.current,
-          access_token: accessToken,
+          call_token: callTokenRef.current,
           language: mapVoiceSettings(aiConfigRef.current).language,
           voice_settings: mapVoiceSettings(aiConfigRef.current)
         });
@@ -1349,6 +1372,23 @@ export default function VoiceAssistantView({
     } catch (err) {
       setMicStatus('Permission Denied');
       setErrorBanner(`Microphone blocked (${err.message}). Allow microphone permission in Chrome.`);
+    }
+  };
+
+  const handleResetDemoData = async () => {
+    setResettingDemo(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (Array.isArray(data.orders)) setOrders(data.orders);
+      setVerifiedOrder(null);
+      setErrorBanner(null);
+      onNotify?.('Demo orders ORD-101 – ORD-106 restored.');
+    } catch {
+      setErrorBanner("Couldn't reset demo orders");
+    } finally {
+      setResettingDemo(false);
     }
   };
 
@@ -1544,6 +1584,15 @@ export default function VoiceAssistantView({
                 >
                   <Mic className={`w-4 h-4 ${micStatus === 'Permission Denied' ? 'text-rose-400' : 'text-[#5EEAD4]'}`} />
                   <span>{micStatus}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetDemoData}
+                  disabled={resettingDemo}
+                  className="px-4 py-3 rounded-full bg-[#1A1C24] hover:bg-[#232632] border border-white/[0.1] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  <RotateCcw className="w-4 h-4 text-[#C084FC]" />
+                  <span>{resettingDemo ? 'Resetting...' : 'Reset demo data'}</span>
                 </button>
               </div>
 
@@ -1749,28 +1798,26 @@ export default function VoiceAssistantView({
             </section>
           )}
 
-          {import.meta.env.DEV && (
-            <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
-              <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
-                <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
-                  <Package className="w-4 h-4 text-[#5EEAD4]" />
-                  Sample Orders
-                </span>
-                <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
-              </div>
-              <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
-                {(orders || []).map((o) => (
-                  <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
-                    <div className="min-w-0">
-                      <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
-                      <span className="text-[#9CA3AF] font-mono ml-1.5">••••{o.phone_last4}</span>
-                    </div>
-                    <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-medium border shrink-0 ${statusBadge(o.status)}`}>{o.status}</span>
+          <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5">
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+              <span className="flex items-center gap-2 text-[13px] font-medium text-[#E5E7EB]">
+                <Package className="w-4 h-4 text-[#5EEAD4]" />
+                Sample Orders
+              </span>
+              <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
+            </div>
+            <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
+              {(orders || []).map((o) => (
+                <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
+                    <span className="text-[#9CA3AF] font-mono ml-1.5">••••{o.phone_last4}</span>
                   </div>
-                ))}
-              </div>
-            </section>
-          )}
+                  <span className={`px-1.5 py-0.5 rounded-full text-[9.5px] font-medium border shrink-0 ${statusBadge(o.status)}`}>{o.status}</span>
+                </div>
+              ))}
+            </div>
+          </section>
 
           <section className="bg-[#1A1C24] border border-white/[0.08] aura-card-surface rounded-xl p-3.5 flex-1 min-h-[160px] flex flex-col">
             <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
