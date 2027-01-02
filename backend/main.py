@@ -24,7 +24,7 @@ from pydantic import BaseModel
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 import store
-from policies import build_system_prompt, clamp_speed, resolve_speaker, resolve_tts_lang
+from policies import VOICE_DISPLAY_NAMES, build_system_prompt, clamp_speed, resolve_speaker, resolve_tts_lang, resolve_voice_name
 from providers import call_llm, close_http_client, sarvam_stt, sarvam_tts
 from tools import TOOL_SCHEMAS, clear_call_state, execute_tool
 
@@ -147,24 +147,28 @@ async def ws_updates(ws: WebSocket) -> None:
             if sess and sess.get("user_id"):
                 _FINALIZED_CALLS.add(cid)
                 dur = max(1, int(time.time() - sess.get("started_at", time.time())))
-                store.save_call({
-                    "call_id": cid,
-                    "user_id": sess.get("user_id"),
-                    "user_email": sess.get("user_email"),
-                    "customer_name": sess.get("customer_name") or "Customer",
-                    "order_id": sess.get("order_id"),
-                    "resolution_status": "incomplete",
-                    "status": "incomplete",
-                    "customer_sentiment": "NEUTRAL",
-                    "handed_off_to_human": False,
-                    "language": sess.get("language") or "Auto-detect",
-                    "voice_settings": sess.get("voice_settings") or {},
-                    "duration_sec": dur,
-                    "transcript": sess.get("transcript") or [],
-                    "tools_used": sess.get("tools_used") or [],
-                    "call_summary": "Call disconnected before completion.",
-                })
-                await _hub.broadcast("calls")
+                try:
+                    store.save_call({
+                        "call_id": cid,
+                        "call_code": cid,
+                        "user_id": sess.get("user_id"),
+                        "user_email": sess.get("user_email"),
+                        "customer_name": sess.get("customer_name") or "Customer",
+                        "order_id": sess.get("order_id"),
+                        "resolution_status": "incomplete",
+                        "status": "incomplete",
+                        "customer_sentiment": "NEUTRAL",
+                        "handed_off_to_human": False,
+                        "language": sess.get("language") or "Auto-detect",
+                        "voice_settings": sess.get("voice_settings") or {},
+                        "duration_sec": dur,
+                        "transcript": sess.get("transcript") or [],
+                        "tools_used": sess.get("tools_used") or [],
+                        "call_summary": "Call disconnected before completion.",
+                    })
+                    await _hub.broadcast("calls")
+                except Exception as exc:
+                    logger.error("WS incomplete save failed call_id=%s error=%s", cid, exc)
 
 
 @app.get("/api/health")
@@ -187,13 +191,30 @@ def _safe_json(raw: str | None, fallback: Any) -> Any:
         return fallback
 
 
+_AGENT_SPEAKER_NAMES: set[str] = {
+    "aria",
+    "ai",
+    "assistant",
+    *{name.lower() for name in VOICE_DISPLAY_NAMES.values()},
+}
+
+
+def _rewrite_agent_name(text: str, persona_name: str) -> str:
+    if not text or persona_name.lower() == "aria":
+        return text
+    out = re.sub(r"\b(I'm|I am|this is|my name is)\s+Aria\b", rf"\1 {persona_name}", text, flags=re.IGNORECASE)
+    out = re.sub(r"\bAria\s+here\b", f"{persona_name} here", out, flags=re.IGNORECASE)
+    out = re.sub(r"मैं\s+(?:Aria|आरिया)(?=\s|$|[.,!?।])", f"मैं {persona_name}", out, flags=re.IGNORECASE)
+    return out
+
+
 def _build_llm_messages(system_prompt: str, history: list[dict[str, Any]], user_text: str) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for item in history[-14:]:
         role = item.get("role")
         if role not in ("user", "assistant"):
-            speaker = str(item.get("speaker", "")).lower()
-            role = "assistant" if speaker in ("aria", "ai", "assistant") else "user" if speaker in ("customer", "user") else None
+            speaker = str(item.get("speaker", "")).strip().lower()
+            role = "assistant" if speaker in _AGENT_SPEAKER_NAMES else "user" if speaker in ("customer", "user") else None
         content = str(item.get("content") or item.get("text") or "").strip()
         if role and content:
             messages.append({"role": role, "content": content})
@@ -236,6 +257,7 @@ def _build_runtime_system_prompt(cfg: dict[str, Any]) -> str:
         runtime_notes.append(
             f"- Escalate to human (`transfer_to_human`) promptly if the caller sounds frustrated (threshold ~{cfg.get('escalation_threshold', 72)}%)."
         )
+    persona_name = resolve_voice_name(cfg.get("voice") or cfg.get("voiceId"))
     for key, label in (
         ("greeting_script", "Opening greeting reference"),
         ("verification_script", "Verification prompt style"),
@@ -244,6 +266,8 @@ def _build_runtime_system_prompt(cfg: dict[str, Any]) -> str:
     ):
         val = str(cfg.get(key) or "").strip()
         if val:
+            if key == "greeting_script":
+                val = _rewrite_agent_name(val, persona_name)
             runtime_notes.append(f"- {label}: {val}")
     if runtime_notes:
         extra_block = "\n\n### LIVE MANAGER CONTROLS (NEVER OVERRIDE SECTION 5)\n" + "\n".join(runtime_notes) + "\n\n"
@@ -423,6 +447,11 @@ async def voice_turn(
         tts_error = str(exc)[:180]
     tts_ms = int((time.perf_counter() - t_tts) * 1000)
 
+    total_ms = int((time.perf_counter() - t0) * 1000)
+    logger.info(
+        "voice_turn timing call_id=%s stt_ms=%d llm_ms=%d tts_ms=%d total_ms=%d tools=%d",
+        call_id, stt_ms, llm_ms, tts_ms, total_ms, len(tools_used),
+    )
     resp: dict[str, Any] = {
         "call_id": call_id,
         "user_text": user_text,
@@ -437,7 +466,7 @@ async def voice_turn(
             "stt_ms": stt_ms,
             "llm_ms": llm_ms,
             "tts_ms": tts_ms,
-            "total_ms": int((time.perf_counter() - t0) * 1000),
+            "total_ms": total_ms,
         },
     }
     if tts_error:
@@ -926,7 +955,12 @@ async def api_post_call(record: dict[str, Any], request: Request) -> dict[str, A
         cname = user["name"] or (user["email"].split("@")[0] if user["email"] else "Customer")
     payload["customer_name"] = cname
     payload["name"] = cname
-    saved_call = store.save_call(payload)
+    try:
+        saved_call = store.save_call(payload)
+    except RuntimeError as exc:
+        logger.error("POST /api/calls failed call_id=%s status=502 error=%s", cid, exc)
+        raise HTTPException(status_code=502, detail="Couldn't save call") from exc
+    logger.info("POST /api/calls status=200 call_id=%s outcome=%s", cid, norm_status)
     await _hub.broadcast("calls")
     return saved_call
 

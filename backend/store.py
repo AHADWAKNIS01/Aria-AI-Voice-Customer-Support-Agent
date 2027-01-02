@@ -20,8 +20,8 @@ _ORDER_COLUMNS = (
     "user_id", "user_email", "guest_session_id",
 )
 _CALL_COLUMNS = (
-    "call_id", "customer_name", "customer_intent", "order_id", "customer_verified",
-    "resolution_status", "tools_used", "handed_off_to_human", "language",
+    "id", "call_id", "call_code", "name", "customer_name", "status", "customer_intent", "order_id",
+    "customer_verified", "resolution_status", "tools_used", "handed_off_to_human", "language",
     "customer_sentiment", "voice_settings", "call_summary", "audio_url",
     "duration_sec", "transcript", "action_items", "created_at",
     "user_id", "user_email", "guest_session_id",
@@ -50,15 +50,28 @@ def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
 
 
 def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
+    cid = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}").strip()
+    call_code = str(record.get("call_code") or record.get("callCode") or cid).strip() or cid
     status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
+    cname = str(record.get("customer_name") or record.get("name") or "Customer").strip() or "Customer"
+    sent = str(record.get("customer_sentiment") or record.get("sentiment") or "NEUTRAL").strip().upper()
+    if sent not in ("POSITIVE", "NEUTRAL", "NEGATIVE"):
+        sent = "NEGATIVE" if sent in ("REVIEW", "NEEDS REVIEW") else "NEUTRAL"
     normalized = {
         **record,
+        "id": str(record.get("id") or cid.lower()),
+        "call_id": cid,
+        "call_code": call_code,
+        "name": cname,
+        "customer_name": cname,
+        "status": status_norm,
         "resolution_status": status_norm,
-        "customer_name": record.get("customer_name") or record.get("name"),
-        "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
-        "action_items": record.get("action_items", record.get("actionItems", [])),
-        "tools_used": record.get("tools_used", record.get("toolsUsed", [])),
-        "call_summary": record.get("call_summary", record.get("summary", "")),
+        "customer_sentiment": sent,
+        "duration_sec": max(0, int(record.get("duration_sec", record.get("durationSec", 0)) or 0)),
+        "action_items": record.get("action_items", record.get("actionItems")) or [],
+        "tools_used": record.get("tools_used", record.get("toolsUsed")) or [],
+        "transcript": record.get("transcript") or [],
+        "call_summary": str(record.get("call_summary") or record.get("summary") or ""),
         "audio_url": record.get("audio_url"),
     }
     return {k: normalized[k] for k in _CALL_COLUMNS if k in normalized}
@@ -352,38 +365,47 @@ def list_calls(
 
 
 def save_call(record: dict[str, Any]) -> dict[str, Any]:
-    call_id = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}")
+    call_id = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}").strip()
+    call_code = str(record.get("call_code") or record.get("callCode") or call_id).strip() or call_id
     status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
+    cname = str(record.get("customer_name") or record.get("name") or "Customer").strip() or "Customer"
     saved = {
         **record,
+        "id": str(record.get("id") or call_id.lower()),
         "call_id": call_id,
+        "call_code": call_code,
+        "name": cname,
+        "customer_name": cname,
         "resolution_status": status_norm,
         "status": status_norm,
-        "customer_name": record.get("customer_name") or record.get("name"),
         "audio_url": record.get("audio_url"),
-        "duration_sec": int(record.get("duration_sec", record.get("durationSec", 0)) or 0),
-        "action_items": record.get("action_items", record.get("actionItems", [])),
+        "duration_sec": max(0, int(record.get("duration_sec", record.get("durationSec", 0)) or 0)),
+        "action_items": record.get("action_items", record.get("actionItems")) or [],
+        "tools_used": record.get("tools_used", record.get("toolsUsed")) or [],
+        "transcript": record.get("transcript") or [],
+        "call_summary": str(record.get("call_summary") or record.get("summary") or ""),
         "user_id": record.get("user_id"),
         "user_email": record.get("user_email"),
         "guest_session_id": None,
         "created_at": record.get("created_at") or datetime.now(timezone.utc).isoformat(),
     }
 
-    sb_error: str | None = None
     sb = _get_supabase()
     if sb:
         try:
-            sb.table("calls").upsert(_to_call_row(saved), on_conflict="call_id").execute()
+            row = _to_call_row(saved)
+            sb.table("calls").upsert(row, on_conflict="call_id").execute()
+            logger.info("Supabase save_call OK: call_id=%s status=%s", call_id, status_norm)
         except Exception as exc:
-            sb_error = str(exc)
-            logger.warning("Supabase save_call(%s) failed; saved to local JSON fallback: %s", call_id, exc)
+            logger.error("Supabase save_call FAILED: call_id=%s error=%s", call_id, exc)
+            raise RuntimeError("Couldn't save call") from exc
 
     with _LOCK:
         data = _read_local()
         data["calls"] = [c for c in data["calls"] if c.get("call_id") != call_id]
         data["calls"].insert(0, saved)
         _write_local(data)
-    return {**saved, "storage_warning": sb_error} if sb_error else saved
+    return saved
 
 
 # ---------------- Settings ----------------

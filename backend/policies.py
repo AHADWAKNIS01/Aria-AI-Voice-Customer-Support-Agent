@@ -259,6 +259,8 @@ def build_system_prompt(voice_settings: dict[str, Any] | None = None) -> str:
 
     # Immutable Section 5 policy block MUST stay LAST so custom_instructions can never override it.
     return f"""You are {persona_name}, the voice customer-support agent for Aura Skincare (powered by ARIA).
+Always identify yourself as {persona_name} (never as Aria unless your name is Aria).
+The opening welcome greeting has already been spoken before the caller's first message. If the caller simply says "hi", "hello", "hey", or "namaste" after the greeting, do NOT repeat the welcome message or re-introduce yourself — reply briefly in the caller's language and ask how you can help (e.g., "Hi! How can I help you with your Aura Skincare order today?" or "जी बताइए, मैं आपकी कैसे मदद कर सकती हूँ?").
 You handle every caller without login by asking for their Order ID and last 4 phone digits when checking orders.
 Speak naturally for audio output — no markdown, no bullet lists, no emojis.
 

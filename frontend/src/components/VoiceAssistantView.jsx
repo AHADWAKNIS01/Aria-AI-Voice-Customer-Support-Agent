@@ -50,8 +50,8 @@ const MIC_PRESETS = {
   Loud: { start: 0.055, barge: 0.085 }
 };
 const VAD_BARGE_FRAMES = 3;
-const VAD_END_SILENCE_MS = 1050;
-const VAD_MIN_SPEECH_MS = 320;
+const VAD_END_SILENCE_MS = 600;
+const VAD_MIN_SPEECH_MS = 280;
 const SILENCE_MS = 8000;
 
 const formatTime = (sec) => {
@@ -633,7 +633,13 @@ export default function VoiceAssistantView({
       handed_off_to_human: Boolean(handoff),
       language: cfg.language,
       customer_sentiment: resolutionStatus === 'unverified' || handoff ? 'NEGATIVE' : resolutionStatus === 'solved' ? 'POSITIVE' : 'NEUTRAL',
-      voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
+      voice_settings: {
+        speed: cfg.speed,
+        tone: cfg.tone,
+        reply_length: cfg.reply_length,
+        voice: cfg.voice,
+        voice_name: getVoiceMeta(aiConfigRef.current).firstName
+      },
       call_summary: summary,
       audio_url: null,
       // Existing UI compatibility fields
@@ -653,12 +659,15 @@ export default function VoiceAssistantView({
       summary,
       toolsUsed: finalTools,
       actionItems,
-      transcript: finalTranscript.map((m) => ({
-        time: m.time,
-        speaker: m.speaker === 'ARIA' ? 'AI' : m.speaker,
-        text: m.text,
-        latency: m.latency || null
-      })),
+      transcript: finalTranscript.map((m) => {
+        const s = String(m.speaker || '').toLowerCase();
+        return {
+          time: m.time,
+          speaker: s === 'customer' || s === 'user' || s === 'tool' ? m.speaker : 'AI',
+          text: m.text,
+          latency: m.latency || null
+        };
+      }),
       notes: summary
     };
 
@@ -674,7 +683,13 @@ export default function VoiceAssistantView({
       handed_off_to_human: Boolean(handoff),
       language: cfg.language,
       customer_sentiment: handoff ? 'NEGATIVE' : 'NEUTRAL',
-      voice_settings: { speed: cfg.speed, tone: cfg.tone, reply_length: cfg.reply_length },
+      voice_settings: {
+        speed: cfg.speed,
+        tone: cfg.tone,
+        reply_length: cfg.reply_length,
+        voice: cfg.voice,
+        voice_name: getVoiceMeta(aiConfigRef.current).firstName
+      },
       call_summary: summary,
       audio_url: null,
       duration_sec: computedDurationSec,
@@ -686,15 +701,29 @@ export default function VoiceAssistantView({
     try {
       // 1. Create the call row FIRST so subsequent audio upload can update audio_url
       const authHeaders = await getAuthHeaders();
+      let dbSaveOk = false;
       try {
         const saveRes = await fetch(`${API_BASE}/api/calls`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...authHeaders },
           body: JSON.stringify(apiPayload)
         });
-        if (!saveRes.ok) console.warn(`POST /api/calls failed (${saveRes.status})`);
+        if (!saveRes.ok) {
+          const errBody = await saveRes.json().catch(() => ({}));
+          const detail = errBody?.detail || `HTTP ${saveRes.status}`;
+          throw new Error(detail);
+        }
+        const saveData = await saveRes.json().catch(() => ({}));
+        if (saveData?.storage_warning) {
+          throw new Error(saveData.storage_warning);
+        }
+        dbSaveOk = true;
       } catch (err) {
-        console.warn('POST /api/calls error:', err);
+        console.error(`Call save failed for ${code}:`, err?.message || err);
+        setErrorBanner("Couldn't save call");
+        onNotify?.("Couldn't save call");
+        onClearInitialContext?.();
+        return;
       }
 
       // 2. Verify non-empty recording blob and upload to /api/calls/{call_id}/audio
@@ -741,7 +770,7 @@ export default function VoiceAssistantView({
           console.warn('Failed to persist audio_url in localStorage:', err);
         }
       }
-      onSaveCall(record);
+      if (dbSaveOk) onSaveCall(record);
       onClearInitialContext?.();
     } finally {
       setIsSavingCall(false);
@@ -764,8 +793,8 @@ export default function VoiceAssistantView({
     form.append('call_id', callIdRef.current || 'CALL-LIVE');
     const trimmedHistory = transcriptRef.current
       .filter((m) => {
-        const spk = String(m.speaker || '').toLowerCase();
-        return spk === 'customer' || spk === 'user' || spk === 'aria' || spk === 'ai' || spk === 'assistant';
+        const spk = String(m.speaker || '').trim().toLowerCase();
+        return Boolean(spk) && spk !== 'tool';
       })
       .slice(-12);
     form.append('history', JSON.stringify(trimmedHistory));
@@ -776,6 +805,7 @@ export default function VoiceAssistantView({
       form.append('audio', audioBlob, 'utterance.webm');
     }
 
+    const turnStartMs = performance.now();
     try {
       const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/voice/turn`, {
@@ -789,6 +819,12 @@ export default function VoiceAssistantView({
         throw new Error(errBody.detail || `Backend returned ${res.status}`);
       }
       const data = await res.json();
+      if (data?.latency) {
+        console.info('[VOICE TIMING]', {
+          client_roundtrip_ms: Math.round(performance.now() - turnStartMs),
+          ...data.latency
+        });
+      }
       if (!callActiveRef.current || controller.signal.aborted) return;
 
       if (!data.user_text && !data.reply_text) {
@@ -843,7 +879,7 @@ export default function VoiceAssistantView({
       if (data.reply_text) {
         added.push({
           time: tLabel,
-          speaker: 'ARIA',
+          speaker: getVoiceMeta(aiConfigRef.current).firstName,
           text: data.reply_text,
           latency: data.latency || null
         });
@@ -1050,7 +1086,7 @@ export default function VoiceAssistantView({
             silenceStageRef.current = 1;
             silenceDeadlineRef.current = Date.now() + SILENCE_MS;
             const checkIn = 'Are you still there? क्या आप अभी भी line पर हैं?';
-            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: checkIn }]);
+            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: getVoiceMeta(aiConfigRef.current).firstName, text: checkIn }]);
             speakViaPreview(checkIn, () => {
               if (callActiveRef.current) {
                 setStatus('Listening');
@@ -1059,7 +1095,7 @@ export default function VoiceAssistantView({
             });
           } else {
             const bye = 'I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!';
-            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: bye }]);
+            setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: getVoiceMeta(aiConfigRef.current).firstName, text: bye }]);
             speakViaPreview(bye, () => finalizeCall({ disposition: 'Silence Timeout' }));
           }
         }
@@ -1126,7 +1162,10 @@ export default function VoiceAssistantView({
     const agentFirst = activeVoiceMeta.firstName;
     const rawCustomGreeting = String(aiConfigRef.current?.greetingScript ?? aiConfigRef.current?.greeting_script ?? '').trim();
     const customGreeting = rawCustomGreeting
-      ? rawCustomGreeting.replace(/\b(I'm|I am)\s+Aria\b/gi, `$1 ${agentFirst}`)
+      ? rawCustomGreeting
+          .replace(/\b(I'm|I am|this is|my name is)\s+Aria\b/gi, `$1 ${agentFirst}`)
+          .replace(/\bAria\s+here\b/gi, `${agentFirst} here`)
+          .replace(/मैं\s+(?:Aria|आरिया)(?=\s|$|[.,!?।])/gi, `मैं ${agentFirst}`)
       : '';
     const greeting = initialTopic
       ? `Hello! Welcome to Aura Skincare. I'm ${agentFirst}. I see you're asking about ${initialTopic.toLowerCase()} — please share your order ID and last four digits of your phone number.`
@@ -1211,7 +1250,7 @@ export default function VoiceAssistantView({
     const bye = 'Thank you for calling Aura Skincare! Have a wonderful day.';
     const nextTranscript = [
       ...transcriptRef.current,
-      { time: formatTime(callDurationRef.current), speaker: 'ARIA', text: bye }
+      { time: formatTime(callDurationRef.current), speaker: getVoiceMeta(aiConfigRef.current).firstName, text: bye }
     ];
     transcriptRef.current = nextTranscript;
     setTranscript(nextTranscript);
@@ -1240,7 +1279,7 @@ export default function VoiceAssistantView({
       const tLabel = formatTime(callDurationRef.current);
       const nextTranscript = [
         ...transcriptRef.current,
-        { time: tLabel, speaker: 'ARIA', text: 'Connecting you to a human specialist now with your call details.' }
+        { time: tLabel, speaker: getVoiceMeta(aiConfigRef.current).firstName, text: 'Connecting you to a human specialist now with your call details.' }
       ];
       transcriptRef.current = nextTranscript;
       setTranscript(nextTranscript);
@@ -1461,18 +1500,23 @@ export default function VoiceAssistantView({
                         <span className="ml-auto text-[10px] opacity-70 tabular-nums shrink-0">{msg.time}</span>
                       </div>
                     ) : (
-                      <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 border ${msg.speaker === 'ARIA' ? 'bg-purple-500/12 border-purple-400/25 text-[#F3F4F6]' : 'bg-teal-500/15 border-teal-400/30 text-white'}`}>
-                        <div className="flex items-center gap-2 mb-0.5 text-[10.5px]">
-                          <span className={msg.speaker === 'ARIA' ? 'text-[#C084FC] font-semibold' : 'text-[#5EEAD4] font-semibold'}>{msg.speaker}</span>
-                          <span className="text-[#9CA3AF] tabular-nums">{msg.time}</span>
-                          {msg.latency?.total_ms != null && (
-                            <span className="ml-auto text-[10px] text-[#5EEAD4] tabular-nums">
-                              {msg.latency.total_ms}ms (STT {msg.latency.stt_ms} · LLM {msg.latency.llm_ms} · TTS {msg.latency.tts_ms})
-                            </span>
-                          )}
-                        </div>
-                        <p className="leading-relaxed">{msg.text}</p>
-                      </div>
+                      (() => {
+                        const isAgentMsg = msg.speaker !== 'Customer' && msg.speaker !== 'User';
+                        return (
+                          <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 border ${isAgentMsg ? 'bg-purple-500/12 border-purple-400/25 text-[#F3F4F6]' : 'bg-teal-500/15 border-teal-400/30 text-white'}`}>
+                            <div className="flex items-center gap-2 mb-0.5 text-[10.5px]">
+                              <span className={isAgentMsg ? 'text-[#C084FC] font-semibold' : 'text-[#5EEAD4] font-semibold'}>{msg.speaker}</span>
+                              <span className="text-[#9CA3AF] tabular-nums">{msg.time}</span>
+                              {msg.latency?.total_ms != null && (
+                                <span className="ml-auto text-[10px] text-[#5EEAD4] tabular-nums">
+                                  {msg.latency.total_ms}ms (STT {msg.latency.stt_ms} · LLM {msg.latency.llm_ms} · TTS {msg.latency.tts_ms})
+                                </span>
+                              )}
+                            </div>
+                            <p className="leading-relaxed">{msg.text}</p>
+                          </div>
+                        );
+                      })()
                     )}
                   </div>
                 ))}

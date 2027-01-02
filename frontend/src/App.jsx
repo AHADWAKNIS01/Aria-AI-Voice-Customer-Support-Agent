@@ -10,7 +10,8 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
-  CheckCircle2
+  CheckCircle2,
+  AlertCircle
 } from 'lucide-react';
 import DashboardView from './components/DashboardView.jsx';
 import LandingPage from './components/LandingPage.jsx';
@@ -572,9 +573,14 @@ export default function App() {
     showToast('Signed out.');
   };
 
+  const toastIsError = Boolean(
+    toast && (toast.variant === 'error' || /^(couldn't|failed|error|save failed)/i.test(String(toast.message || '')))
+  );
   const toastBanner = toast && (
-    <div className="fixed bottom-5 right-5 z-50 bg-[#1A1C24] border border-purple-400/40 rounded-xl px-4 py-3 flex items-center gap-3 shadow-2xl">
-      <CheckCircle2 className="w-4 h-4 text-[#5EEAD4] shrink-0" />
+    <div className={`fixed bottom-5 right-5 z-50 bg-[#1A1C24] border rounded-xl px-4 py-3 flex items-center gap-3 shadow-2xl ${toastIsError ? 'border-rose-400/50' : 'border-purple-400/40'}`}>
+      {toastIsError
+        ? <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+        : <CheckCircle2 className="w-4 h-4 text-[#5EEAD4] shrink-0" />}
       <span className="text-[12.5px] text-[#F3F4F6]">{toast.message}</span>
       {toast.actionLabel && (
         <button type="button" onClick={toast.onAction} className="text-[12px] font-semibold text-[#C084FC] underline cursor-pointer">

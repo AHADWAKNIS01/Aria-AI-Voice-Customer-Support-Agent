@@ -229,7 +229,10 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     if (!selectedCall) return '';
     const summary = String(selectedCall.summary || selectedCall.call_summary || selectedCall.notes || '').trim();
     if (summary) return summary.slice(0, 480);
-    const firstAi = (selectedCall.transcript || []).find((l) => /ai|aria/i.test(l.speaker || ''));
+    const firstAi = (selectedCall.transcript || []).find((l) => {
+      const s = String(l.speaker || '').toLowerCase();
+      return Boolean(s) && s !== 'customer' && s !== 'user' && s !== 'tool';
+    });
     return String(firstAi?.text || '').trim().slice(0, 480);
   }, [selectedCall]);
   const effVoice = aiConfig?.voiceId || aiConfig?.voice || 'simran_en_customer';
@@ -780,8 +783,9 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
               <div className="space-y-2.5 flex-1">
                 {transcriptLines.map((line, i) => {
                   const spk = (line.speaker || '').toUpperCase();
-                  const isAI = spk === 'AI' || spk === 'ARIA';
                   const isTool = spk === 'TOOL';
+                  const isAI = !isTool && spk !== 'CUSTOMER' && spk !== 'USER';
+                  const callVoiceName = selectedCall.voice_settings?.voice_name || (spk !== 'AI' && spk !== 'ARIA' && line.speaker ? line.speaker : 'ARIA');
                   const latencyMs = line.latency_ms ?? line.latency?.total_ms ?? null;
                   if (isTool) {
                     return (
@@ -807,7 +811,7 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
                             : 'bg-teal-500/15 border border-teal-400/35 text-teal-200'
                         }`}
                       >
-                        {isAI ? 'ARIA' : String(selectedCall.customer_name || selectedCall.name || user?.name || user?.email?.split('@')[0] || 'Caller').split(' ')[0]}
+                        {isAI ? callVoiceName : String(selectedCall.customer_name || selectedCall.name || user?.name || user?.email?.split('@')[0] || 'Caller').split(' ')[0]}
                       </span>
                       <div className="flex-1 min-w-0">
                         <p className="text-[#E5E7EB]">{line.text}</p>

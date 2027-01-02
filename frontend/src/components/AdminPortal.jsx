@@ -1097,15 +1097,15 @@ export default function AdminPortal({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased relative overflow-x-hidden">
+    <div className="min-h-screen w-full bg-[#08090C] text-[#F3F4F6] font-sans antialiased relative overflow-x-clip">
       {styleBlock}
       {ambientBackdrop}
 
-      <div className="relative z-10 flex min-h-screen p-3 gap-3">
+      <div className="relative z-10 flex min-h-screen p-3 gap-3 items-start">
         {mobileSidebarOpen && <div onClick={() => setMobileSidebarOpen(false)} className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden" />}
 
-        <aside className={`fixed lg:sticky lg:top-3 lg:h-[calc(100vh-1.5rem)] lg:self-start inset-y-3 left-3 z-50 w-[260px] shrink-0 aura-brushed-metal border border-white/[0.08] rounded-2xl p-4 flex flex-col justify-between overflow-y-auto transition-transform duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
-          <div>
+        <aside className={`fixed lg:sticky lg:top-0 lg:h-[calc(100vh-1.5rem)] lg:self-start inset-y-3 left-3 z-50 w-[260px] shrink-0 aura-brushed-metal border border-white/[0.08] rounded-2xl p-4 flex flex-col justify-between overflow-hidden transition-transform duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
             <div className="flex items-center justify-between px-1 pb-5 mb-4 border-b border-white/[0.08]">
               <AriaLogo size={26} showBadge />
               <button type="button" onClick={() => setMobileSidebarOpen(false)} className="lg:hidden p-1.5 rounded-lg text-[#9CA3AF] hover:text-white"><X className="w-4 h-4" /></button>
@@ -1331,8 +1331,8 @@ export default function AdminPortal({
                     </div>
                   </div>
                   <div className="relative h-52 w-full">
-                    {trendData.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-[12.5px] text-[#6B7280]">No call volume yet — complete a call to populate trends.</div>
+                    {trendData.every((d) => d.calls === 0) ? (
+                      <div className="h-full flex items-center justify-center text-[12.5px] text-[#6B7280]">No calls in this period</div>
                     ) : (
                     <svg viewBox="0 0 560 190" className="w-full h-full overflow-visible">
                       {[0, 0.5, 1].map((t) => <line key={t} x1="20" y1={160 - t * 130} x2="540" y2={160 - t * 130} stroke="rgba(255,255,255,0.06)" strokeDasharray="4 4" />)}
@@ -1363,54 +1363,60 @@ export default function AdminPortal({
 
                 <div className="lg:col-span-5 aria-glass rounded-xl p-5 flex flex-col justify-between gap-4">
                   <h2 className="text-[15px] font-semibold text-white">Sentiment &amp; Intent Breakdown</h2>
-                  <div className="flex items-center gap-5">
-                    <svg viewBox="0 0 100 100" className="w-28 h-28 shrink-0 -rotate-90">
-                      <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12" />
-                      <circle cx="50" cy="50" r="38" fill="none" stroke="#34D399" strokeWidth="12" strokeDasharray={`${(sentimentStats.posPct / 100) * 239} 239`} />
-                      <circle cx="50" cy="50" r="38" fill="none" stroke="#818CF8" strokeWidth="12" strokeDasharray={`${(sentimentStats.neuPct / 100) * 239} 239`} strokeDashoffset={-((sentimentStats.posPct / 100) * 239)} />
-                      <circle cx="50" cy="50" r="38" fill="none" stroke="#F87171" strokeWidth="12" strokeDasharray={`${(sentimentStats.negPct / 100) * 239} 239`} strokeDashoffset={-(((sentimentStats.posPct + sentimentStats.neuPct) / 100) * 239)} />
-                    </svg>
-                    <div className="space-y-1.5 text-[12px] flex-1">
-                      <div className="flex justify-between"><span className="text-emerald-300">● Positive</span><span className="text-white tabular-nums">{sentimentStats.posPct}%</span></div>
-                      <div className="flex justify-between"><span className="text-indigo-300">● Neutral</span><span className="text-white tabular-nums">{sentimentStats.neuPct}%</span></div>
-                      <div className="flex justify-between"><span className="text-rose-400">● Negative</span><span className="text-white tabular-nums">{sentimentStats.negPct}%</span></div>
-                    </div>
-                  </div>
-                  <div className="space-y-2 text-[11.5px]">
-                    {intentBreakdown.length === 0 ? (
-                      <div className="text-[#6B7280] text-[12px]">No intent data yet.</div>
-                    ) : intentBreakdown.map((it) => (
-                      <div key={it.label}>
-                        <div className="flex justify-between text-[#D1D5DB] mb-1"><span>{it.label}</span><span className="tabular-nums text-white">{it.pct}%</span></div>
-                        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden"><div className={`h-full rounded-full ${it.color}`} style={{ width: `${it.pct}%` }} /></div>
+                  {dashCalls.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center py-10 text-[12.5px] text-[#6B7280]">No data yet</div>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-5">
+                        <svg viewBox="0 0 100 100" className="w-28 h-28 shrink-0 -rotate-90">
+                          <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12" />
+                          <circle cx="50" cy="50" r="38" fill="none" stroke="#34D399" strokeWidth="12" strokeDasharray={`${(sentimentStats.posPct / 100) * 239} 239`} />
+                          <circle cx="50" cy="50" r="38" fill="none" stroke="#818CF8" strokeWidth="12" strokeDasharray={`${(sentimentStats.neuPct / 100) * 239} 239`} strokeDashoffset={-((sentimentStats.posPct / 100) * 239)} />
+                          <circle cx="50" cy="50" r="38" fill="none" stroke="#F87171" strokeWidth="12" strokeDasharray={`${(sentimentStats.negPct / 100) * 239} 239`} strokeDashoffset={-(((sentimentStats.posPct + sentimentStats.neuPct) / 100) * 239)} />
+                        </svg>
+                        <div className="space-y-1.5 text-[12px] flex-1">
+                          <div className="flex justify-between"><span className="text-emerald-300">● Positive</span><span className="text-white tabular-nums">{sentimentStats.posPct}%</span></div>
+                          <div className="flex justify-between"><span className="text-indigo-300">● Neutral</span><span className="text-white tabular-nums">{sentimentStats.neuPct}%</span></div>
+                          <div className="flex justify-between"><span className="text-rose-400">● Negative</span><span className="text-white tabular-nums">{sentimentStats.negPct}%</span></div>
+                        </div>
                       </div>
-                    ))}
-                  </div>
-                  {followUpCalls.length > 0 && (
-                    <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
-                      <div className="text-[11px] font-semibold text-amber-300">Follow-up Queue ({followUpCalls.length})</div>
-                      {followUpCalls.slice(0, 3).map((fc) => {
-                        const key = getCid(fc);
-                        return (
-                          <button key={key} type="button" onClick={() => { setSelectedCallId(key); changePage('calls'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-[11px] text-amber-100 flex justify-between cursor-pointer">
-                            <span className="truncate">{fc.name || key}</span>
-                            <span className="shrink-0 ml-2 text-amber-300">{fc.resolution_status || 'FOLLOW_UP'}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                      <div className="space-y-2 text-[11.5px]">
+                        {intentBreakdown.map((it) => (
+                          <div key={it.label}>
+                            <div className="flex justify-between text-[#D1D5DB] mb-1"><span>{it.label}</span><span className="tabular-nums text-white">{it.pct}%</span></div>
+                            <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden"><div className={`h-full rounded-full ${it.color}`} style={{ width: `${it.pct}%` }} /></div>
+                          </div>
+                        ))}
+                      </div>
+                      {followUpCalls.length > 0 && (
+                        <div className="pt-2 border-t border-white/[0.07] space-y-1.5">
+                          <div className="text-[11px] font-semibold text-amber-300">Follow-up Queue ({followUpCalls.length})</div>
+                          {followUpCalls.slice(0, 3).map((fc) => {
+                            const key = getCid(fc);
+                            return (
+                              <button key={key} type="button" onClick={() => { setSelectedCallId(key); changePage('calls'); }} className="w-full text-left px-2.5 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/25 text-[11px] text-amber-100 flex justify-between cursor-pointer">
+                                <span className="truncate">{fc.name || key}</span>
+                                <span className="shrink-0 ml-2 text-amber-300">{fc.resolution_status || 'FOLLOW_UP'}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
                 <div className="lg:col-span-7 aria-glass rounded-xl p-5">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold text-white">Recent Customer Calls</h2>
                     <button type="button" onClick={() => changePage('calls')} className="text-[12px] text-[#C084FC] hover:underline cursor-pointer">View All →</button>
                   </div>
                   <div className="space-y-2">
-                    {dashCalls.slice(0, 4).map((c) => {
+                    {dashCalls.length === 0 ? (
+                      <div className="py-6 text-center text-[12.5px] text-[#6B7280]">No calls yet</div>
+                    ) : dashCalls.slice(0, 4).map((c) => {
                       const key = getCid(c);
                       const isNeg = ['NEGATIVE', 'REVIEW', 'NEEDS REVIEW'].includes(String(c.customer_sentiment || c.sentiment || '').toUpperCase());
                       const isPos = String(c.customer_sentiment || c.sentiment || '').toUpperCase() === 'POSITIVE';
@@ -1859,8 +1865,9 @@ export default function AdminPortal({
                     <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
                       {(selectedCall.transcript || []).map((line, i) => {
                         const spk = String(line.speaker || '').toUpperCase();
-                        const isAI = spk === 'AI' || spk === 'ARIA';
                         const isTool = spk === 'TOOL';
+                        const isAI = !isTool && spk !== 'CUSTOMER' && spk !== 'USER';
+                        const speakerLabel = isAI ? (selectedCall.voice_settings?.voice_name || line.speaker) : line.speaker;
                         const latencyMs = line.latency_ms ?? line.latency?.total_ms ?? null;
                         if (isTool) {
                           return (
@@ -1874,7 +1881,7 @@ export default function AdminPortal({
                         return (
                           <div key={i} className="p-3 rounded-xl text-[12.5px] bg-white/[0.03] border border-white/[0.06] text-[#D1D5DB]">
                             <div className="flex items-center gap-2 mb-1">
-                              <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${isAI ? 'bg-purple-500/30 text-purple-200' : 'bg-teal-500/30 text-teal-200'}`}>{line.speaker}</span>
+                              <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${isAI ? 'bg-purple-500/30 text-purple-200' : 'bg-teal-500/30 text-teal-200'}`}>{speakerLabel}</span>
                               {line.time && <span className="text-[10.5px] text-[#9CA3AF] tabular-nums">{line.time}</span>}
                               {isAI && latencyMs != null && <span className="ml-auto text-[10px] text-[#5EEAD4] tabular-nums">{latencyMs}ms</span>}
                             </div>
