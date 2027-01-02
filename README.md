@@ -3,6 +3,7 @@
 Aria is a browser-based voice support agent for Aura Skincare. Customers can talk to Aria in English, Hindi or Hinglish with no login.
 
 **Live app:** https://aria-ai-voice-customer-support-agen.vercel.app
+
 **Design choices:** [DECISIONS.md](DECISIONS.md)
 
 ## Features
@@ -10,6 +11,7 @@ Aria is a browser-based voice support agent for Aura Skincare. Customers can tal
 - Hands-free calls with voice activity detection, interruption and mic sensitivity control.
 - Voice controls: speaker, speed (`0.7x`–`1.3x`), tone, language, reply length and custom instructions.
 - Order verification and cancellation rules enforced in Python.
+- Tools: `get_order_details`, `cancel_order`, `transfer_to_human`.
 - Call recording, transcript and playback in Call History.
 - Manager dashboard for calls, resolution rate, follow-ups, orders and voice settings.
 
@@ -93,3 +95,4 @@ Set `VITE_API_URL=http://localhost:8000` and open `http://localhost:5173`.
 - WebM duration remuxing needs `ffmpeg`; otherwise the player uses a fallback.
 - No phone integration or payment gateway.
 - Action-item checkboxes are stored in the browser.
+- Noise or speaker echo can interrupt Aria; headphones help.
