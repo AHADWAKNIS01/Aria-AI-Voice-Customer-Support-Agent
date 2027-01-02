@@ -322,6 +322,7 @@ export default function VoiceAssistantView({
   const mixRecorderRef = useRef(null);
   const mixChunksRef = useRef([]);
   const abortRef = useRef(null);
+  const previewAbortRef = useRef(null);
   const transcriptEndRef = useRef(null);
   const discardRecordingRef = useRef(false);
   const initialPromptSentRef = useRef(false);
@@ -389,6 +390,10 @@ export default function VoiceAssistantView({
     queuePlayingRef.current = false;
     queueDoneCbRef.current = null;
     streamDoneRef.current = true;
+    if (previewAbortRef.current) {
+      try { previewAbortRef.current.abort(); } catch {}
+      previewAbortRef.current = null;
+    }
     if (ttsSourceRef.current) {
       try {
         ttsSourceRef.current.onended = null;
@@ -590,6 +595,13 @@ export default function VoiceAssistantView({
       onDone?.();
       return;
     }
+    if (previewAbortRef.current) {
+      try { previewAbortRef.current.abort(); } catch {}
+      previewAbortRef.current = null;
+    }
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    const seq = playSeqRef.current;
     const cfg = mapVoiceSettings(aiConfigRef.current);
     try {
       const res = await fetch(`${API_BASE}/api/tts/preview`, {
@@ -600,18 +612,23 @@ export default function VoiceAssistantView({
           speaker: cfg.voice,
           speed: cfg.speed,
           language: cfg.language
-        })
+        }),
+        signal: controller.signal
       });
       if (!res.ok) throw new Error(`TTS ${res.status}`);
       const data = await res.json();
-      if (data.audio_base64 && callActiveRef.current) {
+      if (controller.signal.aborted || seq !== playSeqRef.current || !callActiveRef.current) return;
+      if (data.audio_base64) {
         playBase64Audio(data.audio_base64, onDone);
       } else {
         onDone?.();
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || seq !== playSeqRef.current || !callActiveRef.current) return;
       setErrorBanner(`Voice provider error: ${err.message}. Check backend/.env keys.`);
       onDone?.();
+    } finally {
+      if (previewAbortRef.current === controller) previewAbortRef.current = null;
     }
   }, [playBase64Audio]);
 
@@ -951,6 +968,23 @@ export default function VoiceAssistantView({
         }
       };
 
+      const processSseBlock = (block) => {
+        let evName = 'message';
+        const dataLines = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) evName = line.slice(6).trim();
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) return;
+        let parsed;
+        try {
+          parsed = JSON.parse(dataLines.join('\n'));
+        } catch {
+          throw new Error('Malformed stream response');
+        }
+        handleSseEvent(evName, parsed);
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -963,24 +997,24 @@ export default function VoiceAssistantView({
         while ((sep = sseBuf.indexOf('\n\n')) !== -1) {
           const block = sseBuf.slice(0, sep);
           sseBuf = sseBuf.slice(sep + 2);
-          let evName = 'message';
-          const dataLines = [];
-          for (const line of block.split('\n')) {
-            if (line.startsWith('event:')) evName = line.slice(6).trim();
-            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-          }
-          if (dataLines.length) {
-            try {
-              handleSseEvent(evName, JSON.parse(dataLines.join('\n')));
-            } catch (parseErr) {
-              if (evName === 'error') throw parseErr;
-            }
-          }
+          processSseBlock(block);
         }
+      }
+      // Flush any trailing SSE event missing a final \n\n delimiter
+      if (sseBuf.trim()) {
+        processSseBlock(sseBuf);
+        sseBuf = '';
       }
 
       if (!callActiveRef.current || controller.signal.aborted || mySeq !== playSeqRef.current) return;
-      if (!replyData || (!userTextSeen && !replyData.reply_text)) {
+      if (!replyData) {
+        stopPlayback();
+        setErrorBanner('Voice response interrupted — please try again.');
+        setStatus('Listening');
+        resetSilenceClock(false);
+        return;
+      }
+      if (!userTextSeen && !replyData.reply_text) {
         streamDoneRef.current = true;
         setStatus('Listening');
         resetSilenceClock(false);
@@ -1035,7 +1069,7 @@ export default function VoiceAssistantView({
       }
     } catch (err) {
       if (err?.name === 'AbortError') return;
-      streamDoneRef.current = true;
+      stopPlayback();
       setErrorBanner(`Voice turn failed: ${err.message}`);
       setStatus('Listening');
       resetSilenceClock(false);
@@ -1212,10 +1246,11 @@ export default function VoiceAssistantView({
         } else if (isRecordingSpeechRef.current && Date.now() - lastLoudAtRef.current > VAD_END_SILENCE_MS) {
           stopUtteranceRecording();
         } else if (!isRecordingSpeechRef.current && silenceDeadlineRef.current && Date.now() >= silenceDeadlineRef.current) {
-          // Silence handling: 8s check-in once -> 8s polite goodbye + end call
+          // Silence handling: pause timer during check-in TTS; restart after playback
           if (silenceStageRef.current === 0) {
             silenceStageRef.current = 1;
-            silenceDeadlineRef.current = Date.now() + SILENCE_MS;
+            silenceDeadlineRef.current = 0;
+            setStatus('Thinking');
             const checkIn = 'Are you still there? क्या आप अभी भी line पर हैं?';
             setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: getVoiceMeta(aiConfigRef.current).firstName, text: checkIn }]);
             speakViaPreview(checkIn, () => {
@@ -1225,9 +1260,27 @@ export default function VoiceAssistantView({
               }
             });
           } else {
+            silenceDeadlineRef.current = 0;
+            setStatus('Thinking');
+            const lines = transcriptRef.current;
+            const customerLines = lines.filter((m) => String(m.speaker || '').toLowerCase() === 'customer');
+            const aiLines = lines.filter((m) => {
+              const s = String(m.speaker || '').toLowerCase();
+              return s !== 'customer' && s !== 'tool';
+            });
+            const lastAiText = String(aiLines.at(-1)?.text || '').toLowerCase();
+            const pendingStep = /(order id|last 4|last four|phone digits|say yes to confirm|confirm cancel|please repeat|couldn't process|attempt)/i.test(lastAiText);
+            const answeredClosing = /(anything else|is your query resolved|has been delivered|has been cancelled|cancelled successfully|free on orders|within 7 days|within 48 hours|up to ₹2,500)/i.test(lastAiText);
+            const silenceFinalStatus = handoffRef.current
+              ? 'UNRESOLVED'
+              : (customerLines.length === 0 || pendingStep)
+              ? 'INCOMPLETE'
+              : answeredClosing
+              ? 'RESOLVED'
+              : 'UNRESOLVED';
             const bye = 'I did not hear a response, so I am ending the call politely. Thank you for calling Aura Skincare!';
             setTranscript((prev) => [...prev, { time: formatTime(callDurationRef.current), speaker: getVoiceMeta(aiConfigRef.current).firstName, text: bye }]);
-            speakViaPreview(bye, () => finalizeCall({ disposition: 'Silence Timeout' }));
+            speakViaPreview(bye, () => finalizeCall({ disposition: 'Silence Timeout', finalStatus: silenceFinalStatus }));
           }
         }
       }, 50);
@@ -1284,29 +1337,32 @@ export default function VoiceAssistantView({
     setCallPhase('greeting');
     callPhaseRef.current = 'greeting';
     callActiveRef.current = true;
-    setStatus('Speaking');
+    setStatus('Connecting');
 
-    // Always pull latest saved voice config and live orders from server before starting a call
-    await refreshOrders();
-    try {
-      const cfgRes = await fetch(`${API_BASE}/api/settings`, { cache: 'no-store' });
-      if (cfgRes.ok) {
-        const fresh = await cfgRes.json();
-        if (fresh && typeof fresh === 'object') {
-          const merged = {
-            ...aiConfigRef.current,
-            ...fresh,
-            voiceId: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voiceId,
-            voice: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voice,
-            replyLength: fresh.reply_length ?? fresh.replyLength ?? aiConfigRef.current?.replyLength,
-            autoDetectLang: fresh.auto_detect_lang ?? fresh.autoDetectLang ?? (fresh.language === 'Auto-detect'),
-            customInstructions: fresh.custom_instructions ?? fresh.customInstructions ?? '',
-            maxWords: fresh.max_words != null ? Number(fresh.max_words) : aiConfigRef.current?.maxWords
-          };
-          aiConfigRef.current = merged;
-        }
-      }
-    } catch {}
+    // Run live orders & voice config fetches in parallel while showing Connecting
+    await Promise.all([
+      refreshOrders(),
+      (async () => {
+        try {
+          const cfgRes = await fetch(`${API_BASE}/api/settings`, { cache: 'no-store' });
+          if (cfgRes.ok) {
+            const fresh = await cfgRes.json();
+            if (fresh && typeof fresh === 'object') {
+              aiConfigRef.current = {
+                ...aiConfigRef.current,
+                ...fresh,
+                voiceId: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voiceId,
+                voice: fresh.voice ?? fresh.voiceId ?? aiConfigRef.current?.voice,
+                replyLength: fresh.reply_length ?? fresh.replyLength ?? aiConfigRef.current?.replyLength,
+                autoDetectLang: fresh.auto_detect_lang ?? fresh.autoDetectLang ?? (fresh.language === 'Auto-detect'),
+                customInstructions: fresh.custom_instructions ?? fresh.customInstructions ?? '',
+                maxWords: fresh.max_words != null ? Number(fresh.max_words) : aiConfigRef.current?.maxWords
+              };
+            }
+          }
+        } catch {}
+      })()
+    ]);
 
     const activeVoiceMeta = getVoiceMeta(aiConfigRef.current);
     const agentFirst = activeVoiceMeta.firstName;
