@@ -266,6 +266,16 @@ export default function VoiceAssistantView({
   const [isSavingCall, setIsSavingCall] = useState(false);
   const [micSensitivity, setMicSensitivity] = useState('Normal');
   const [resettingDemo, setResettingDemo] = useState(false);
+  const [showPreCallModal, setShowPreCallModal] = useState(false);
+  const [dontShowPreCallAgain, setDontShowPreCallAgain] = useState(false);
+  const PRE_CALL_HIDE_KEY = 'aria_hide_precall_guide_v1';
+
+  useEffect(() => {
+    if (!showPreCallModal) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setShowPreCallModal(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showPreCallModal]);
 
   const callActive = !['idle', 'ended', 'transferred', 'saved'].includes(callPhase);
 
@@ -1678,7 +1688,15 @@ export default function VoiceAssistantView({
                 <button
                   type="button"
                   disabled={isSavingCall}
-                  onClick={() => handleStartCall()}
+                  onClick={() => {
+                    let skip = false;
+                    try { skip = localStorage.getItem(PRE_CALL_HIDE_KEY) === '1'; } catch {}
+                    if (skip) handleStartCall();
+                    else {
+                      setDontShowPreCallAgain(false);
+                      setShowPreCallModal(true);
+                    }
+                  }}
                   className="px-7 py-3 rounded-full bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[14px] font-medium flex items-center gap-2 shadow-[0_0_24px_rgba(168,85,247,0.4)] cursor-pointer"
                 >
                   {isSavingCall ? <Loader2 className="w-4 h-4 animate-spin" /> : <Phone className="w-4 h-4" />}
@@ -1964,6 +1982,62 @@ export default function VoiceAssistantView({
           </section>
         </aside>
       </div>
+      {showPreCallModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowPreCallModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="precall-title"
+        >
+          <div
+            className="w-full max-w-sm bg-[#15171E] border border-purple-500/35 rounded-2xl p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 id="precall-title" className="text-[16px] font-semibold text-white">Before you start</h3>
+              <button type="button" onClick={() => setShowPreCallModal(false)} className="text-[12px] text-[#9CA3AF] hover:text-white cursor-pointer" aria-label="Close">✕</button>
+            </div>
+            <ul className="space-y-2 text-[13px] text-[#D1D5DB] list-disc pl-5">
+              <li>Allow the mic; headphones work best.</li>
+              <li>Speak English, Hindi or Hinglish.</li>
+              <li>For orders, say the order ID and last 4 phone digits (try ORD-102, 8890).</li>
+              <li>You can interrupt Aria anytime.</li>
+            </ul>
+            <label className="flex items-center gap-2 text-[12px] text-[#9CA3AF] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={dontShowPreCallAgain}
+                onChange={(e) => setDontShowPreCallAgain(e.target.checked)}
+                className="accent-purple-500 w-3.5 h-3.5"
+              />
+              <span>Don&apos;t show again</span>
+            </label>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPreCallModal(false)}
+                className="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[12.5px] font-medium text-[#D1D5DB] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (dontShowPreCallAgain) {
+                    try { localStorage.setItem(PRE_CALL_HIDE_KEY, '1'); } catch {}
+                  }
+                  setShowPreCallModal(false);
+                  handleStartCall();
+                }}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#7C3AED] via-[#9333EA] to-[#14B8A6] hover:brightness-110 text-white text-[12.5px] font-semibold cursor-pointer"
+              >
+                Start now
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
