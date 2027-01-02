@@ -48,9 +48,11 @@ const MIC_PRESETS = {
   Normal: { start: 0.032, barge: 0.055 },
   Loud: { start: 0.055, barge: 0.085 }
 };
-const VAD_BARGE_FRAMES = 3;
-const VAD_END_SILENCE_MS = 600;
-const VAD_MIN_SPEECH_MS = 280;
+const VAD_BARGE_FRAMES = 5;
+const VAD_END_SILENCE_MS = 850;
+const VAD_MIN_SPEECH_MS = 180;
+const VAD_MIN_BLOB_BYTES = 600;
+const PRE_ROLL_IDLE_MS = 4000;
 const SILENCE_MS = 8000;
 
 const formatTime = (sec) => {
@@ -86,8 +88,8 @@ const formatINR = (val) => `₹${Number(val || 0).toLocaleString('en-IN')}`;
 
 const mapVoiceSettings = (cfg) => ({
   speed: Math.max(0.7, Math.min(1.3, Number(cfg?.speed) || 1.0)),
-  tone: cfg?.tone || 'Friendly',
-  voice: cfg?.voiceId || cfg?.voice || 'simran_en_customer',
+  tone: cfg?.tone || 'Friendly & Casual',
+  voice: cfg?.voiceId || cfg?.voice || 'aria-neutral',
   auto_detect_lang: Boolean(cfg?.autoDetectLang ?? cfg?.auto_detect_lang ?? cfg?.language === 'Auto-detect'),
   language: (cfg?.autoDetectLang ?? cfg?.auto_detect_lang) ? 'Auto-detect' : (cfg?.language || 'Auto-detect'),
   reply_length: cfg?.replyLength || cfg?.reply_length || 'Short',
@@ -305,6 +307,8 @@ export default function VoiceAssistantView({
   const chunksRef = useRef([]);
   const vadTimerRef = useRef(null);
   const isRecordingSpeechRef = useRef(false);
+  const isUserSpeakingRef = useRef(false);
+  const recorderStartedAtRef = useRef(0);
   const speechStartedAtRef = useRef(0);
   const lastLoudAtRef = useRef(0);
   const bargeFramesRef = useRef(0);
@@ -318,6 +322,8 @@ export default function VoiceAssistantView({
   const queueDoneCbRef = useRef(null);
   const streamDoneRef = useRef(true);
   const playSeqRef = useRef(0);
+  const playedSentencesRef = useRef([]);
+  const turnSavedRef = useRef(false);
   const mixDestRef = useRef(null);
   const mixRecorderRef = useRef(null);
   const mixChunksRef = useRef([]);
@@ -384,7 +390,19 @@ export default function VoiceAssistantView({
     return () => clearInterval(t);
   }, [callActive, isOnHold]);
 
-  const stopPlayback = useCallback(() => {
+  const stopPlayback = useCallback((isInterrupt = false) => {
+    const hadActiveTurn = isInterrupt && (!streamDoneRef.current || queuePlayingRef.current || audioQueueRef.current.length > 0);
+    if (hadActiveTurn && playedSentencesRef.current.length > 0 && !turnSavedRef.current) {
+      turnSavedRef.current = true;
+      const partial = `${playedSentencesRef.current.join(' ').trim()} [interrupted]`;
+      const spkName = getVoiceMeta(aiConfigRef.current).firstName;
+      const tLabel = formatTime(callDurationRef.current);
+      setTranscript((prev) => {
+        if (prev.length && prev[prev.length - 1]?.text === partial) return prev;
+        return [...prev, { time: tLabel, speaker: spkName, text: partial }];
+      });
+    }
+    playedSentencesRef.current = [];
     playSeqRef.current += 1;
     audioQueueRef.current = [];
     queuePlayingRef.current = false;
@@ -499,7 +517,7 @@ export default function VoiceAssistantView({
     else setWaveformMode('aria');
   }, []);
 
-  const playSingleBase64 = useCallback(async (base64, seq, onDone) => {
+  const playSingleBase64 = useCallback(async (base64, seq, onDone, chunkText = '') => {
     if (seq !== playSeqRef.current || !ttsEnabledRef.current || !base64) {
       onDone?.();
       return;
@@ -508,6 +526,13 @@ export default function VoiceAssistantView({
       const byteChars = atob(base64);
       const bytes = new Uint8Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
+
+      const markPlayed = () => {
+        const clean = String(chunkText || '').trim();
+        if (clean && !playedSentencesRef.current.includes(clean)) {
+          playedSentencesRef.current.push(clean);
+        }
+      };
 
       const ctx = audioCtxRef.current;
       const mixDest = mixDestRef.current;
@@ -523,6 +548,7 @@ export default function VoiceAssistantView({
         if (mixDest) source.connect(mixDest);
         ttsSourceRef.current = source;
         setStatus('Speaking');
+        markPlayed();
         source.onended = () => {
           if (ttsSourceRef.current === source) ttsSourceRef.current = null;
           if (seq === playSeqRef.current) onDone?.();
@@ -536,6 +562,7 @@ export default function VoiceAssistantView({
       const audio = new Audio(url);
       playbackRef.current = audio;
       setStatus('Speaking');
+      markPlayed();
 
       const finish = () => {
         if (playbackRef.current === audio) playbackRef.current = null;
@@ -568,13 +595,15 @@ export default function VoiceAssistantView({
       return;
     }
     queuePlayingRef.current = true;
-    const nextB64 = audioQueueRef.current.shift();
-    playSingleBase64(nextB64, seq, () => drainAudioQueue(seq));
+    const item = audioQueueRef.current.shift();
+    const b64 = typeof item === 'string' ? item : item?.b64;
+    const txt = typeof item === 'string' ? '' : (item?.text || '');
+    playSingleBase64(b64, seq, () => drainAudioQueue(seq), txt);
   }, [playSingleBase64]);
 
-  const enqueueAudioChunk = useCallback((base64, seq) => {
+  const enqueueAudioChunk = useCallback((base64, seq, chunkText = '') => {
     if (!ttsEnabledRef.current || !base64 || seq !== playSeqRef.current) return;
-    audioQueueRef.current.push(base64);
+    audioQueueRef.current.push({ b64: base64, text: chunkText });
     if (!queuePlayingRef.current) drainAudioQueue(seq);
   }, [drainAudioQueue]);
 
@@ -877,7 +906,9 @@ export default function VoiceAssistantView({
     }
 
     const turnStartMs = performance.now();
-    stopPlayback();
+    stopPlayback(false);
+    turnSavedRef.current = false;
+    playedSentencesRef.current = [];
     const mySeq = playSeqRef.current;
     streamDoneRef.current = false;
     let clientFirstAudioMs = null;
@@ -959,7 +990,7 @@ export default function VoiceAssistantView({
             if (clientFirstAudioMs === null) {
               clientFirstAudioMs = Math.round(performance.now() - turnStartMs);
             }
-            enqueueAudioChunk(payload.audio_base64, mySeq);
+            enqueueAudioChunk(payload.audio_base64, mySeq, payload?.text || '');
           }
           return;
         }
@@ -1033,7 +1064,8 @@ export default function VoiceAssistantView({
         setHandoffCard(replyData.handoff_card);
         handoffRef.current = replyData.handoff_card;
       }
-      if (replyData.reply_text) {
+      if (replyData.reply_text && !turnSavedRef.current) {
+        turnSavedRef.current = true;
         setTranscript((prev) => [
           ...prev,
           {
@@ -1088,29 +1120,26 @@ export default function VoiceAssistantView({
         ? 'audio/webm'
         : '';
       const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      chunksRef.current = [];
+      const recChunks = [];
+      rec._discard = false;
       rec.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+        if (e.data && e.data.size > 0) recChunks.push(e.data);
       };
       rec.onstop = () => {
-        const discarded = discardRecordingRef.current;
-        discardRecordingRef.current = false;
+        const discarded = Boolean(rec._discard);
         const baseMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
-        const blob = new Blob(chunksRef.current, { type: baseMime });
-        chunksRef.current = [];
+        const blob = new Blob(recChunks, { type: baseMime });
         const dur = Date.now() - speechStartedAtRef.current;
-        if (!discarded && callActiveRef.current && blob.size > 1500 && dur >= VAD_MIN_SPEECH_MS) {
+        if (!discarded && callActiveRef.current && blob.size > VAD_MIN_BLOB_BYTES && dur >= VAD_MIN_SPEECH_MS) {
           sendTurn({ audioBlob: blob });
-        } else if (callActiveRef.current && voiceStatusRef.current === 'Listening') {
+        } else if (callActiveRef.current && voiceStatusRef.current === 'Listening' && !isRecordingSpeechRef.current) {
           resetSilenceClock(false);
         }
       };
       mediaRecorderRef.current = rec;
       isRecordingSpeechRef.current = true;
-      speechStartedAtRef.current = Date.now();
-      lastLoudAtRef.current = Date.now();
+      recorderStartedAtRef.current = Date.now();
       rec.start();
-      setWaveformMode('customer');
     } catch (err) {
       setErrorBanner(`Mic recorder error: ${err.message}`);
     }
@@ -1119,16 +1148,19 @@ export default function VoiceAssistantView({
   const stopUtteranceRecording = useCallback((discard = false) => {
     if (!isRecordingSpeechRef.current) return;
     isRecordingSpeechRef.current = false;
-    if (discard) discardRecordingRef.current = true;
+    isUserSpeakingRef.current = false;
     const rec = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
-    if (rec && rec.state !== 'inactive') {
-      try { rec.stop(); } catch {}
+    if (rec) {
+      if (discard) rec._discard = true;
+      if (rec.state !== 'inactive') {
+        try { rec.stop(); } catch {}
+      }
     }
   }, []);
 
   const triggerBargeIn = useCallback(() => {
-    stopPlayback();
+    stopPlayback(true);
     if (abortRef.current) {
       try { abortRef.current.abort(); } catch {}
       abortRef.current = null;
@@ -1136,6 +1168,9 @@ export default function VoiceAssistantView({
     setStatus('Listening');
     resetSilenceClock(true);
     startUtteranceRecording();
+    isUserSpeakingRef.current = true;
+    speechStartedAtRef.current = Date.now();
+    lastLoudAtRef.current = Date.now();
   }, [resetSilenceClock, setStatus, startUtteranceRecording, stopPlayback]);
 
   const ensureMixRecorder = useCallback(async () => {
@@ -1236,16 +1271,32 @@ export default function VoiceAssistantView({
         }
         bargeFramesRef.current = 0;
 
-        if (voiceStatusRef.current !== 'Listening') return;
+        if (voiceStatusRef.current !== 'Listening') {
+          // Never capture agent audio in pre-roll recorder
+          if (isRecordingSpeechRef.current && !isUserSpeakingRef.current) stopUtteranceRecording(true);
+          return;
+        }
+
+        // Keep a rolling pre-roll recorder active while Listening (valid WebM header for first syllable)
+        if (!isRecordingSpeechRef.current) {
+          startUtteranceRecording();
+        } else if (!isUserSpeakingRef.current && Date.now() - recorderStartedAtRef.current >= PRE_ROLL_IDLE_MS) {
+          stopUtteranceRecording(true);
+          startUtteranceRecording();
+        }
 
         // Detect utterance start/end ignoring light background noise
         if (rms > vadThresholdsRef.current.start) {
           lastLoudAtRef.current = Date.now();
           silenceDeadlineRef.current = Date.now() + SILENCE_MS;
-          if (!isRecordingSpeechRef.current) startUtteranceRecording();
-        } else if (isRecordingSpeechRef.current && Date.now() - lastLoudAtRef.current > VAD_END_SILENCE_MS) {
-          stopUtteranceRecording();
-        } else if (!isRecordingSpeechRef.current && silenceDeadlineRef.current && Date.now() >= silenceDeadlineRef.current) {
+          if (!isUserSpeakingRef.current) {
+            isUserSpeakingRef.current = true;
+            speechStartedAtRef.current = Date.now();
+            setWaveformMode('customer');
+          }
+        } else if (isUserSpeakingRef.current && Date.now() - lastLoudAtRef.current > VAD_END_SILENCE_MS) {
+          stopUtteranceRecording(false);
+        } else if (!isUserSpeakingRef.current && silenceDeadlineRef.current && Date.now() >= silenceDeadlineRef.current) {
           // Silence handling: pause timer during check-in TTS; restart after playback
           if (silenceStageRef.current === 0) {
             silenceStageRef.current = 1;
