@@ -994,7 +994,27 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        logger.error("POST /api/orders failed order_id=%s error=%s", oid, exc)
+        raise HTTPException(status_code=502, detail="Couldn't save order") from exc
+
+
+@app.patch("/api/orders/{order_id}")
+async def api_patch_order(order_id: str, patch: dict[str, Any], request: Request) -> dict[str, Any]:
+    await _require_admin(request)
+    oid = str(order_id or "").strip().upper()
+    new_status = str(patch.get("status") or "").strip()
+    if not oid or new_status not in ("Processing", "Shipped", "Out for Delivery", "Delivered", "Cancelled"):
+        raise HTTPException(status_code=400, detail="Valid order_id and status are required")
+    existing = store.get_order(oid)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Order not found")
+    notes_val = patch.get("notes") if "notes" in patch and patch.get("notes") is not None else None
+    updated = store.update_order_status(oid, new_status, notes=notes_val)
+    if not updated:
+        logger.error("PATCH /api/orders/%s failed to update status=%s", oid, new_status)
+        raise HTTPException(status_code=502, detail="Couldn't save order")
+    await _hub.broadcast("orders")
+    return updated
 
 
 @app.post("/api/demo/reset")

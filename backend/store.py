@@ -292,16 +292,15 @@ def upsert_order(order: dict[str, Any]) -> dict[str, Any]:
     raise RuntimeError("Supabase is not configured; cannot save order.")
 
 
-def update_order_status(order_id: str, status: str) -> dict[str, Any] | None:
+def update_order_status(order_id: str, status: str, notes: str | None = None) -> dict[str, Any] | None:
     oid = (order_id or "").strip().upper()
-    cancel_eligible = status == "Processing"
-    patch: dict[str, Any] = {"status": status, "cancel_eligible": cancel_eligible}
+    patch: dict[str, Any] = {"status": status}
     st_low = str(status or "").strip().lower()
-    if st_low == "delivered":
-        patch["est_delivery"] = "Delivered"
+    if notes is not None:
+        patch["notes"] = str(notes).strip()
+    elif st_low == "delivered":
         patch["notes"] = "Order has been delivered."
     elif st_low == "cancelled":
-        patch["est_delivery"] = "Cancelled"
         patch["notes"] = "Order has been cancelled."
 
     sb = _get_supabase()
@@ -313,9 +312,16 @@ def update_order_status(order_id: str, status: str) -> dict[str, Any] | None:
                 .eq("order_id", oid)
                 .execute()
             )
-            return res.data[0] if res.data else None
+            if not res.data:
+                logger.error("Supabase update_order_status failed order_id=%s status=%s updated_rows=0", oid, status)
+                return None
+            # Reload fresh row from Supabase
+            fresh = sb.table("orders").select("*").eq("order_id", oid).limit(1).execute()
+            return {**fresh.data[0], "order_id": oid} if fresh.data else {**res.data[0], "order_id": oid}
         except Exception as exc:
-            logger.error("Supabase update_order_status(%s) failed: %s", oid, exc)
+            err_code = getattr(exc, "code", None)
+            err_msg = getattr(exc, "message", None) or str(exc)
+            logger.error("Supabase update_order_status failed order_id=%s code=%s message=%s", oid, err_code, err_msg)
             return None
     if _orders_db_configured():
         logger.error("Supabase client unavailable for update_order_status(%s); refusing demo/JSON fallback", oid)

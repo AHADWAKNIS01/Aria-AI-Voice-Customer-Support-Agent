@@ -367,6 +367,8 @@ export default function AdminPortal({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('aria_admin_sidebar_collapsed') === '1'; } catch { return false; }
   });
+  const [pendingOrderStatuses, setPendingOrderStatuses] = useState({});
+  const [savingOrderId, setSavingOrderId] = useState(null);
   useEffect(() => {
     try { localStorage.setItem('aria_admin_sidebar_collapsed', sidebarCollapsed ? '1' : '0'); } catch {}
   }, [sidebarCollapsed]);
@@ -1027,16 +1029,70 @@ export default function AdminPortal({
     }
   };
 
-  const updateOrderStatus = (orderId, nextStatus) => {
-    const patch = { status: nextStatus, cancel_eligible: nextStatus === 'Processing' };
-    if (nextStatus === 'Delivered') {
-      patch.est_delivery = 'Delivered';
-      patch.notes = 'Order has been delivered.';
-    } else if (nextStatus === 'Cancelled') {
-      patch.est_delivery = 'Cancelled';
-      patch.notes = 'Order has been cancelled.';
+  const handleStageOrderStatus = (orderId, originalStatus, nextStatus) => {
+    setOrderError('');
+    setPendingOrderStatuses((prev) => {
+      if (nextStatus === originalStatus) {
+        const copy = { ...prev };
+        delete copy[orderId];
+        return copy;
+      }
+      return { ...prev, [orderId]: nextStatus };
+    });
+  };
+
+  const handleCancelOrderStatus = (orderId) => {
+    setPendingOrderStatuses((prev) => {
+      const copy = { ...prev };
+      delete copy[orderId];
+      return copy;
+    });
+  };
+
+  const handleSaveOrderStatus = async (orderId) => {
+    const nextStatus = pendingOrderStatuses[orderId];
+    if (!nextStatus || savingOrderId === orderId) return;
+    setOrderError('');
+    setSavingOrderId(orderId);
+    const patch = { status: nextStatus };
+    if (nextStatus === 'Delivered') patch.notes = 'Order has been delivered.';
+    else if (nextStatus === 'Cancelled') patch.notes = 'Order has been cancelled.';
+    try {
+      const authHeaders = await getAuthHeaders();
+      const res = await fetch(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify(patch)
+      });
+      if (!res.ok) throw new Error('save_failed');
+      const savedRow = await res.json();
+      setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, ...savedRow } : o)));
+      // Reload fresh list from DB so UI matches Supabase exactly
+      try {
+        const freshRes = await fetch(`${API_BASE}/api/orders?scope=admin`, { headers: authHeaders, cache: 'no-store' });
+        if (freshRes.ok) {
+          const freshList = await freshRes.json();
+          if (Array.isArray(freshList)) setOrders?.(freshList);
+        }
+      } catch {}
+      setPendingOrderStatuses((prev) => {
+        const copy = { ...prev };
+        delete copy[orderId];
+        return copy;
+      });
+      onNotify?.('Saved');
+    } catch {
+      // Restore old status and show generic message (details stay server-side)
+      setPendingOrderStatuses((prev) => {
+        const copy = { ...prev };
+        delete copy[orderId];
+        return copy;
+      });
+      setOrderError("Couldn't save order");
+      onNotify?.("Couldn't save order");
+    } finally {
+      setSavingOrderId(null);
     }
-    return persistOrderUpdate(orderId, patch, `${orderId} updated to ${nextStatus}`);
   };
 
   const dashCalls = useMemo(
@@ -2161,9 +2217,43 @@ export default function AdminPortal({
                             })()}
                           </td>
                           <td className="py-3 px-2">
-                            <select value={o.status} onChange={(e) => updateOrderStatus(o.order_id, e.target.value)} className="bg-[#12141E] border border-white/15 rounded-lg px-2 py-1 text-[11.5px] text-white outline-none">
-                              {['Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
-                            </select>
+                            {(() => {
+                              const currentVal = pendingOrderStatuses[o.order_id] ?? o.status;
+                              const isDirty = pendingOrderStatuses[o.order_id] !== undefined && pendingOrderStatuses[o.order_id] !== o.status;
+                              const isSaving = savingOrderId === o.order_id;
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <select
+                                    value={currentVal}
+                                    disabled={isSaving}
+                                    onChange={(e) => handleStageOrderStatus(o.order_id, o.status, e.target.value)}
+                                    className="bg-[#12141E] border border-white/15 rounded-lg px-2 py-1 text-[11.5px] text-white outline-none disabled:opacity-50"
+                                  >
+                                    {['Processing', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'].map((s) => <option key={s} value={s}>{s}</option>)}
+                                  </select>
+                                  {isDirty && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={isSaving}
+                                        onClick={() => handleSaveOrderStatus(o.order_id)}
+                                        className="px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-[11px] font-semibold cursor-pointer"
+                                      >
+                                        {isSaving ? 'Saving...' : 'Save'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isSaving}
+                                        onClick={() => handleCancelOrderStatus(o.order_id)}
+                                        className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] disabled:opacity-50 text-[#D1D5DB] text-[11px] cursor-pointer"
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       ))}
