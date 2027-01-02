@@ -7,6 +7,9 @@ import json
 import logging
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -19,13 +22,13 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 import store
 from policies import VOICE_DISPLAY_NAMES, build_system_prompt, clamp_speed, resolve_speaker, resolve_tts_lang, resolve_voice_name
-from providers import call_llm, close_http_client, sarvam_stt, sarvam_tts
+from providers import call_llm, close_http_client, sarvam_stt, sarvam_tts, stream_llm_events
 from tools import TOOL_SCHEMAS, clear_call_state, execute_tool
 
 
@@ -126,6 +129,7 @@ async def ws_updates(ws: WebSocket) -> None:
                     "user_email": verified["email"],
                     "customer_name": verified["name"] or verified["email"] or "Customer",
                     "order_id": None,
+                    "customer_verified": False,
                     "started_at": time.time(),
                     "transcript": [],
                     "tools_used": [],
@@ -154,7 +158,8 @@ async def ws_updates(ws: WebSocket) -> None:
                         "user_id": sess.get("user_id"),
                         "user_email": sess.get("user_email"),
                         "customer_name": sess.get("customer_name") or "Customer",
-                        "order_id": sess.get("order_id"),
+                        "order_id": sess.get("order_id") if sess.get("customer_verified") else None,
+                        "customer_verified": bool(sess.get("customer_verified")),
                         "resolution_status": "incomplete",
                         "status": "incomplete",
                         "customer_sentiment": "NEUTRAL",
@@ -242,7 +247,66 @@ def _clean_reply_text(text: str) -> str:
     return " ".join(unique).strip()
 
 
-def _build_runtime_system_prompt(cfg: dict[str, Any]) -> str:
+_CALL_STATES: dict[str, str] = {}
+_YES_RE = re.compile(r"\b(?:yes|yeah|yep|yup|sure|ok|okay|haan|han|ha|resolved|solved|done|end it|please end)\b|जी|हाँ|हां|हो गया", re.IGNORECASE)
+_NO_RE = re.compile(r"\b(?:no|nope|nah|nahi|nahin|not yet|wait|another|more|still|unsolved|not resolved)\b|नहीं|नही|रुको", re.IGNORECASE)
+
+
+def _get_call_state(call_id: str) -> str:
+    return _CALL_STATES.get(str(call_id or "").strip(), "greet")
+
+
+def _set_call_state(call_id: str, state: str) -> str:
+    cid = str(call_id or "").strip()
+    if cid:
+        if state == "end":
+            _CALL_STATES.pop(cid, None)
+        else:
+            _CALL_STATES[cid] = state
+    return state
+
+
+def _advance_call_state_on_user(call_id: str, user_text: str, verified: bool = False) -> str:
+    cur = _get_call_state(call_id)
+    txt = (user_text or "").strip()
+    if cur == "greet":
+        return _set_call_state(call_id, "help" if verified else "verify")
+    if cur == "confirm_resolved":
+        if _NO_RE.search(txt):
+            return _set_call_state(call_id, "help")
+        if _YES_RE.search(txt):
+            return _set_call_state(call_id, "confirm_exit")
+    if cur == "confirm_exit":
+        if _NO_RE.search(txt):
+            return _set_call_state(call_id, "help")
+        if _YES_RE.search(txt):
+            return _set_call_state(call_id, "end")
+    return cur
+
+
+def _advance_call_state_on_reply(call_id: str, reply_text: str, end_call: bool = False) -> str:
+    if end_call:
+        return _set_call_state(call_id, "end")
+    cur = _get_call_state(call_id)
+    low = (reply_text or "").lower()
+    if cur in ("help", "verify") and ("is your query resolved" in low or "query resolved" in low or "सवाल हल" in low):
+        return _set_call_state(call_id, "confirm_resolved")
+    if cur == "confirm_resolved" and ("should we end" in low or "end the session" in low or "end this call" in low):
+        return _set_call_state(call_id, "confirm_exit")
+    return cur
+
+
+_STATE_HINTS: dict[str, str] = {
+    "greet": "Welcome already spoken; move directly to understanding the caller's request.",
+    "verify": "Ask for Order ID and last 4 phone digits to verify before sharing order details.",
+    "help": "Help answer the caller's question concisely; when answered, ask 'Is your query resolved?'.",
+    "confirm_resolved": "Wait for Yes/No on 'Is your query resolved?'. If Yes, ask 'Should we end the session?'. If No, keep helping.",
+    "confirm_exit": "Wait for Yes/No on 'Should we end the session?'. If Yes, thank them and call end_call(status='solved'). If No, keep helping.",
+    "end": "Call is ending; give one brief closing sentence.",
+}
+
+
+def _build_runtime_system_prompt(cfg: dict[str, Any], call_state: str | None = None) -> str:
     system_prompt = build_system_prompt(cfg)
     runtime_notes: list[str] = []
     if cfg.get("max_words"):
@@ -269,6 +333,8 @@ def _build_runtime_system_prompt(cfg: dict[str, Any]) -> str:
             if key == "greeting_script":
                 val = _rewrite_agent_name(val, persona_name)
             runtime_notes.append(f"- {label}: {val}")
+    if call_state and call_state in _STATE_HINTS:
+        runtime_notes.append(f"- Server call state: {call_state} — {_STATE_HINTS[call_state]}")
     if runtime_notes:
         extra_block = "\n\n### LIVE MANAGER CONTROLS (NEVER OVERRIDE SECTION 5)\n" + "\n".join(runtime_notes) + "\n\n"
         marker = "### IMMUTABLE AURA SKINCARE POLICIES"
@@ -299,6 +365,25 @@ def _sse_event(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+_ABBREV_END_RE = re.compile(r"\b(?:mr|mrs|ms|dr|vs|eg|ie|rs|ord)\.$", re.IGNORECASE)
+
+
+def _pop_complete_sentence(buf: str, min_chars: int = 12) -> tuple[str | None, str]:
+    """Extract the first finished sentence from streaming LLM text buffer."""
+    for m in re.finditer(r"([.?!।\n]+)(?:\s+|$)", buf):
+        end = m.end()
+        candidate = buf[: m.end(1)].strip()
+        if len(candidate) < min_chars:
+            continue
+        if _ABBREV_END_RE.search(candidate):
+            continue
+        # Only split on trailing terminator when followed by whitespace (avoid splitting "499.00")
+        if m.group(1) == "." and end == len(buf) and not buf.endswith((" ", "\n", "\t")):
+            continue
+        return candidate, buf[end:].lstrip()
+    return None, buf
+
+
 @app.post("/api/voice/turn")
 async def voice_turn(
     request: Request,
@@ -322,7 +407,7 @@ async def voice_turn(
     # Support both `voice` and legacy `voiceId`
     speaker = resolve_speaker(cfg.get("voice") or cfg.get("voiceId"))
     speed = clamp_speed(cfg.get("speed", 1.0))
-    language = str(cfg.get("language") or "Auto-detect")
+    language = "Auto-detect" if cfg.get("auto_detect_lang") else str(cfg.get("language") or "Auto-detect")
     reply_length = str(cfg.get("reply_length") or "Short")
 
     # 1. STT (or optional typed input / silence trigger)
@@ -423,9 +508,12 @@ async def voice_turn(
             sess["transcript"].append({"speaker": "AI", "text": reply_text})
         sess["tools_used"] = list({*sess.get("tools_used", []), *[t["name"] for t in tools_used]})
         for tu in tools_used:
-            ord_id = (tu.get("output") or {}).get("order", {}).get("order_id") if isinstance(tu.get("output"), dict) else None
-            if ord_id:
-                sess["order_id"] = ord_id
+            out_obj = tu.get("output") if isinstance(tu.get("output"), dict) else {}
+            if tu.get("name") == "get_order_details" and out_obj.get("verified") is True:
+                ord_id = (out_obj.get("order") or {}).get("order_id")
+                if ord_id:
+                    sess["order_id"] = str(ord_id).strip().upper()
+                    sess["customer_verified"] = True
 
     if not reply_text:
         reply_text = (
@@ -501,7 +589,7 @@ async def voice_turn_stream(
         cfg = {**saved_cfg, **(incoming_cfg if isinstance(incoming_cfg, dict) else {})}
         speaker = resolve_speaker(cfg.get("voice") or cfg.get("voiceId"))
         speed = clamp_speed(cfg.get("speed", 1.0))
-        language = str(cfg.get("language") or "Auto-detect")
+        language = "Auto-detect" if cfg.get("auto_detect_lang") else str(cfg.get("language") or "Auto-detect")
         reply_length = str(cfg.get("reply_length") or "Short")
 
         # 1. STT
@@ -540,54 +628,129 @@ async def voice_turn_stream(
             )
             return
 
-        # 2. LLM + tool loop
+    # 2. Stream LLM + tool loop, sending each finished sentence straight to Sarvam TTS
         hist_list = _safe_json(history, [])
         if not isinstance(hist_list, list):
             hist_list = []
 
-        system_prompt = _build_runtime_system_prompt(cfg)
+        is_verified_now = bool(_ACTIVE_CALLS.get(call_id, {}).get("customer_verified"))
+        cur_state = _advance_call_state_on_user(call_id, user_text, verified=is_verified_now)
+        system_prompt = _build_runtime_system_prompt(cfg, call_state=cur_state)
         messages = _build_llm_messages(system_prompt, hist_list, user_text)
 
         handoff_card: dict[str, Any] | None = None
         end_call = False
         final_status: str | None = None
         reply_text = ""
+        sent_buf = ""
+        chunk_idx = 0
+        tts_ms_total = 0
+        first_audio_ms: int | None = None
+        tts_error: str | None = None
+        tools_used_names: list[str] = []
+
+        async def _emit_tts_sentence(sentence: str) -> AsyncIterator[str]:
+            nonlocal chunk_idx, tts_ms_total, first_audio_ms, tts_error
+            clean_s = _clean_reply_text(sentence)
+            if not clean_s or await request.is_disconnected():
+                return
+            t_c = time.perf_counter()
+            audio_b64: str | None = ""
+            try:
+                audio_b64 = await sarvam_tts(
+                    clean_s,
+                    speaker=speaker,
+                    speed=speed,
+                    language=resolve_tts_lang(language, clean_s),
+                )
+            except Exception as exc:
+                audio_b64 = None
+                tts_error = str(exc)[:180]
+            c_ms = int((time.perf_counter() - t_c) * 1000)
+            tts_ms_total += c_ms
+            if audio_b64 and first_audio_ms is None:
+                first_audio_ms = int((time.perf_counter() - t0) * 1000)
+            idx_now = chunk_idx
+            chunk_idx += 1
+            yield _sse_event(
+                "audio_chunk",
+                {
+                    "index": idx_now,
+                    "text": clean_s,
+                    "audio_base64": audio_b64,
+                    "tts_ms": c_ms,
+                    "first_audio_ms": first_audio_ms,
+                },
+            )
 
         t_llm = time.perf_counter()
         try:
             for _ in range(3):
-                msg = await call_llm(messages, tools=TOOL_SCHEMAS, reply_length=reply_length)
-                tool_calls = msg.get("tool_calls") or []
-                if not tool_calls:
-                    reply_text = _clean_reply_text(str(msg.get("content") or ""))
+                if await request.is_disconnected():
+                    logger.info("voice_turn_stream aborted by client disconnect call_id=%s", call_id)
+                    return
+                tool_calls_out: list[dict[str, Any]] = []
+                text_parts: list[str] = []
+                async for ev in stream_llm_events(messages, tools=TOOL_SCHEMAS, reply_length=reply_length):
+                    if await request.is_disconnected():
+                        logger.info("voice_turn_stream cancelled mid-stream call_id=%s", call_id)
+                        return
+                    if ev["type"] == "text":
+                        delta = str(ev["delta"])
+                        text_parts.append(delta)
+                        sent_buf += delta
+                        yield _sse_event("text_delta", {"delta": delta})
+                        while True:
+                            sent, sent_buf = _pop_complete_sentence(sent_buf)
+                            if not sent:
+                                break
+                            async for sse in _emit_tts_sentence(sent):
+                                yield sse
+                    elif ev["type"] == "tool_calls":
+                        tool_calls_out = ev["tool_calls"]
+
+                if not tool_calls_out:
+                    reply_text = _clean_reply_text("".join(text_parts))
                     break
 
-                messages.append(msg)
-                for tc in tool_calls:
+                messages.append({"role": "assistant", "content": "".join(text_parts) or None, "tool_calls": tool_calls_out})
+                for tc in tool_calls_out:
                     fn = tc.get("function") or {}
                     fn_name = str(fn.get("name") or "")
+                    tools_used_names.append(fn_name)
                     raw_args = fn.get("arguments")
                     args = raw_args if isinstance(raw_args, dict) else _safe_json(raw_args, {})
                     result = execute_tool(fn_name, args if isinstance(args, dict) else {}, call_id=call_id)
 
                     step_updates: list[dict[str, Any]] = []
                     step_handoff: dict[str, Any] | None = None
+                    if fn_name == "get_order_details" and result.get("verified") is True:
+                        cur_state = _set_call_state(call_id, "help")
+                        if call_id in _ACTIVE_CALLS:
+                            ord_id = (result.get("order") or {}).get("order_id")
+                            if ord_id:
+                                _ACTIVE_CALLS[call_id]["order_id"] = str(ord_id).strip().upper()
+                                _ACTIVE_CALLS[call_id]["customer_verified"] = True
                     if fn_name == "cancel_order" and result.get("cancelled") and result.get("order"):
                         step_updates.append(result["order"])
                         await _hub.broadcast("orders")
                     if result.get("end_call") and result.get("final_status"):
                         end_call = True
                         final_status = str(result["final_status"])
+                        cur_state = _set_call_state(call_id, "end")
                     if fn_name == "transfer_to_human" and result.get("handoff_card"):
                         step_handoff = result["handoff_card"]
                         handoff_card = step_handoff
                         end_call = True
                         final_status = final_status or "unresolved"
+                        cur_state = _set_call_state(call_id, "end")
 
                     yield _sse_event(
                         "tool",
                         {
                             "tool": fn_name,
+                            "input": args if isinstance(args, dict) else {},
+                            "output": result,
                             "result_summary": _summarize_tool_result(fn_name, result),
                             "order_updates": step_updates,
                             "handoff_card": step_handoff,
@@ -605,34 +768,52 @@ async def voice_turn_stream(
             return
         llm_ms = int((time.perf_counter() - t_llm) * 1000)
 
-        if not reply_text:
+        if not reply_text and not sent_buf.strip():
             reply_text = (
-                "I'm connecting you to a human specialist now with your details."
+                "We could not verify your order after 3 attempts. Ending this call now."
+                if final_status == "unverified"
+                else "I'm connecting you to a human specialist now with your details."
                 if handoff_card
                 else "Sorry, I couldn't process that right now. Could you please repeat?"
             )
+            sent_buf = reply_text
 
-        # 3. TTS
-        t_tts = time.perf_counter()
-        audio_base64: str | None = ""
-        tts_error: str | None = None
-        try:
-            audio_base64 = await sarvam_tts(reply_text, speaker=speaker, speed=speed, language=resolve_tts_lang(language, reply_text))
-        except Exception as exc:
-            audio_base64 = None
-            tts_error = str(exc)[:180]
-        tts_ms = int((time.perf_counter() - t_tts) * 1000)
+        # Flush remaining sentence fragment through TTS
+        if sent_buf.strip() and not await request.is_disconnected():
+            async for sse in _emit_tts_sentence(sent_buf):
+                yield sse
+            sent_buf = ""
 
+        if call_id in _ACTIVE_CALLS:
+            sess = _ACTIVE_CALLS[call_id]
+            sess["user_id"] = sess.get("user_id") or auth_user["id"]
+            sess["user_email"] = sess.get("user_email") or auth_user["email"]
+            sess["transcript"].append({"speaker": "Customer", "text": user_text})
+            if reply_text:
+                sess["transcript"].append({"speaker": "AI", "text": reply_text})
+            sess["tools_used"] = list({*sess.get("tools_used", []), *tools_used_names})
+
+        total_ms = int((time.perf_counter() - t0) * 1000)
+        logger.info(
+            "voice_turn_stream timing call_id=%s stt_ms=%d llm_ms=%d ttfa_ms=%s tts_ms=%d chunks=%d total_ms=%d",
+            call_id, stt_ms, llm_ms, first_audio_ms, tts_ms_total, chunk_idx, total_ms,
+        )
+
+        cur_state = _advance_call_state_on_reply(call_id, reply_text, end_call=end_call)
         yield _sse_event(
             "reply",
             {
                 "reply_text": reply_text,
-                "audio_base64": audio_base64,
+                "audio_base64": "",
+                "streamed_chunks": chunk_idx,
+                "call_state": cur_state,
+                "handoff_card": handoff_card,
                 "latency": {
                     "stt_ms": stt_ms,
                     "llm_ms": llm_ms,
-                    "tts_ms": tts_ms,
-                    "total_ms": int((time.perf_counter() - t0) * 1000),
+                    "tts_ms": tts_ms_total,
+                    "first_audio_ms": first_audio_ms,
+                    "total_ms": total_ms,
                 },
                 "end_call": end_call,
                 "final_status": final_status,
@@ -784,6 +965,13 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
         payload["user_email"] = existing.get("user_email")
         payload["guest_session_id"] = existing.get("guest_session_id")
         payload["cancel_eligible"] = payload.get("status") == "Processing"
+        st_low = str(payload.get("status") or "").strip().lower()
+        if st_low == "delivered":
+            payload["est_delivery"] = "Delivered"
+            payload["notes"] = "Order has been delivered."
+        elif st_low == "cancelled":
+            payload["est_delivery"] = "Cancelled"
+            payload["notes"] = "Order has been cancelled."
     else:
         payload = incoming
         if oid:
@@ -805,17 +993,13 @@ async def api_post_order(order: dict[str, Any], request: Request) -> dict[str, A
         return saved_order
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @app.post("/api/demo/reset")
-async def api_demo_reset(request: Request, reset_calls: bool = False) -> dict[str, Any]:
-    if reset_calls:
-        await _require_admin(request)
-    orders = store.reset_demo_data(reset_calls=reset_calls)
-    await _hub.broadcast("orders")
-    if reset_calls:
-        await _hub.broadcast("calls")
-    return {"ok": True, "orders": orders, "calls_reset": reset_calls}
+async def api_demo_reset() -> dict[str, Any]:
+    raise HTTPException(status_code=410, detail="Demo reset endpoint is disabled; orders are managed in Supabase.")
 
 
 @app.get("/api/calls")
@@ -864,6 +1048,31 @@ def _set_audio_url(call_id: str, audio_url: str) -> None:
 ALLOWED_AUDIO_TYPES = {"audio/webm", "video/webm", "audio/ogg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/mpeg"}
 
 
+def _remux_webm_with_ffmpeg(audio_bytes: bytes) -> bytes:
+    """Remux WebM with FFmpeg (-c copy) to embed duration metadata when FFmpeg is installed."""
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        logger.warning("ffmpeg not installed on host; storing raw WebM bytes without remux")
+        return audio_bytes
+    with tempfile.TemporaryDirectory() as tmpdir:
+        src = Path(tmpdir) / "in.webm"
+        dst = Path(tmpdir) / "out.webm"
+        src.write_bytes(audio_bytes)
+        try:
+            proc = subprocess.run(
+                [ffmpeg_bin, "-y", "-i", str(src), "-c", "copy", "-fflags", "+genpts", str(dst)],
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and dst.exists() and dst.stat().st_size > 0:
+                return dst.read_bytes()
+            logger.warning("ffmpeg remux exited %s; using raw WebM bytes", proc.returncode)
+        except Exception as exc:
+            logger.warning("ffmpeg remux failed (%s); using raw WebM bytes", type(exc).__name__)
+    return audio_bytes
+
+
 @app.post("/api/calls/{call_id}/audio")
 async def upload_call_audio(call_id: str, request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     auth_user = await _get_verified_user(request)
@@ -893,6 +1102,8 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
         raise HTTPException(status_code=400, detail="Empty audio file")
     if len(audio_bytes) > MAX_RECORDING_BYTES:
         raise HTTPException(status_code=413, detail="Recording exceeds 10 MB limit")
+
+    audio_bytes = _remux_webm_with_ffmpeg(audio_bytes)
 
     sb = store._get_supabase()
     if sb:
@@ -925,28 +1136,122 @@ async def upload_call_audio(call_id: str, request: Request, file: UploadFile = F
 
 
 @app.get("/api/calls/{call_id}/audio")
-def get_call_audio(call_id: str) -> FileResponse:
+async def get_call_audio(call_id: str, request: Request):
+    user = await _get_verified_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Login required to access recording")
     cid = _safe_call_id(call_id)
+
+    def _matches_cid(c: dict[str, Any]) -> bool:
+        return str(c.get("call_id") or "") == cid or str(c.get("id") or "") == cid.lower()
+
+    matching = next((c for c in store.list_calls(include_all=True) if _matches_cid(c)), None)
+    if not matching:
+        with store._LOCK:
+            matching = next((c for c in store._read_local().get("calls", []) if _matches_cid(c)), None)
+    if not matching:
+        matching = _ACTIVE_CALLS.get(cid)
+    email = str(user.get("email") or "").strip().lower()
+    is_admin = bool(email and email in _allowed_admin_emails())
+    if matching and not is_admin and str(matching.get("user_id") or "") != user["id"]:
+        raise HTTPException(status_code=403, detail="Not authorized to access this recording")
+    if not matching and not is_admin:
+        raise HTTPException(status_code=404, detail="Recording not found")
+
     target = (RECORDINGS_DIR / f"{cid}.webm").resolve()
     if target.parent != RECORDINGS_DIR.resolve() or not target.exists():
         raise HTTPException(status_code=404, detail="Recording not found")
-    return FileResponse(target, media_type="audio/webm", filename=f"{cid}.webm")
+
+    file_size = target.stat().st_size
+    range_header = request.headers.get("range")
+    if range_header and range_header.strip().lower().startswith("bytes="):
+        spec = range_header.strip()[6:].split(",", 1)[0].strip()
+        start_s, _, end_s = spec.partition("-")
+        try:
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+        except ValueError:
+            raise HTTPException(status_code=416, detail="Invalid Range header")
+        if start < 0 or start >= file_size:
+            raise HTTPException(status_code=416, detail="Requested range not satisfiable")
+        end = min(end, file_size - 1)
+        length = end - start + 1
+
+        def _iter_range():
+            with target.open("rb") as fh:
+                fh.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                    yield chunk
+
+        return StreamingResponse(
+            _iter_range(),
+            status_code=206,
+            media_type="audio/webm",
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(length),
+            },
+        )
+
+    return FileResponse(
+        target,
+        media_type="audio/webm",
+        filename=f"{cid}.webm",
+        headers={"Accept-Ranges": "bytes"},
+    )
+
+
+class CallSavePayload(BaseModel):
+    call_id: str | None = None
+    call_code: str | None = None
+    id: str | None = None
+    customer_name: str | None = None
+    name: str | None = None
+    customer_intent: str | None = "General"
+    order_id: str | None = None
+    customer_verified: bool = False
+    resolution_status: str | None = "incomplete"
+    status: str | None = None
+    tools_used: list[Any] = Field(default_factory=list)
+    handed_off_to_human: bool = False
+    language: str | None = "Auto-detect"
+    customer_sentiment: str | None = "NEUTRAL"
+    voice_settings: dict[str, Any] = Field(default_factory=dict)
+    call_summary: str | None = ""
+    summary: str | None = None
+    audio_url: str | None = None
+    duration_sec: int = Field(default=0, ge=0, le=86400)
+    transcript: list[dict[str, Any]] = Field(default_factory=list)
+    action_items: list[Any] = Field(default_factory=list)
 
 
 @app.post("/api/calls")
-async def api_post_call(record: dict[str, Any], request: Request) -> dict[str, Any]:
+async def api_post_call(record: CallSavePayload, request: Request) -> dict[str, Any]:
     user = await _get_verified_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Login required to save calls")
-    payload = {k: v for k, v in record.items() if k not in ("user_id", "user_email", "guest_session_id")}
-    cid = str(payload.get("call_id") or payload.get("id") or "").strip()
+    payload = record.model_dump(exclude_none=False)
+    cid = str(payload.get("call_id") or payload.get("call_code") or payload.get("id") or "").strip()
     if cid:
         _FINALIZED_CALLS.add(cid)
         _ACTIVE_CALLS.pop(cid, None)
+        _CALL_STATES.pop(cid, None)
         clear_call_state(cid)
     payload["user_id"] = user["id"]
     payload["user_email"] = user["email"]
     payload["guest_session_id"] = None
+    is_verified = bool(payload.get("customer_verified"))
+    payload["customer_verified"] = is_verified
+    payload["order_id"] = store._normalize_call_order_id(payload.get("order_id"), is_verified)
+    if payload["order_id"] and not store.get_order(payload["order_id"]):
+        logger.warning("POST /api/calls clearing unknown order_id call_id=%s", cid)
+        payload["order_id"] = None
     norm_status = store.normalize_call_status(payload.get("resolution_status") or payload.get("status"))
     payload["resolution_status"] = norm_status
     payload["status"] = norm_status

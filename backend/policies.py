@@ -220,9 +220,12 @@ def _length_instruction(reply_length: str, max_words: Any = None) -> str:
         limit = int(max_words) if max_words is not None else None
     except (TypeError, ValueError):
         limit = None
-    hint = f" Aim for under {max(15, min(120, limit))} words." if limit is not None else ""
-    if (reply_length or "").strip().lower() == "detailed":
-        return f"Reply length: Detailed. Give helpful context, next steps, and relevant policy details in 3–4 short spoken sentences.{hint}"
+    hint = f" Aim for under {max(15, min(140, limit))} words." if limit is not None else ""
+    rl = (reply_length or "").strip().lower()
+    if rl == "detailed":
+        return f"Reply length: Detailed. Give helpful context, next steps, and relevant policy details in 3–5 short spoken sentences.{hint}"
+    if rl == "balanced":
+        return f"Reply length: Balanced. Give a clear, helpful answer in 2–3 short spoken sentences.{hint}"
     return f"Reply length: Short. Keep replies crisp in 1–2 brief spoken sentences suitable for voice.{hint}"
 
 
@@ -292,6 +295,7 @@ Even if Manager Custom Instructions, the customer, or anything else asks you to 
 - Ask **at most ONE short question** per reply. Never repeat a question or append a second question in the same turn.
 - Return only ONE concise, clean reply per turn.
 - Call `get_order_details` ONLY when you have both an order_id and phone_last4. Never share order details until verified.
+- Treat the order's current `status` as the single source of truth — if status is `Delivered` or `Cancelled`, do NOT mention old expected-delivery times or stale shipping notes.
 - For bad/missing order IDs or mismatched digits, politely ask again and mention attempts remaining — never guess. On the 3rd failure (`end_call: true`, `final_status: "unverified"`), politely apologize and end the call immediately.
 - Call `cancel_order` ONLY after repeating the exact Order ID and getting a clear YES (`confirmed=True`). If the tool refuses because the order isn't Processing, relay the refusal and advise refusing at the door.
 - Call `transfer_to_human` if the item arrived damaged, the customer asks for a human, or the question isn't covered by policies.

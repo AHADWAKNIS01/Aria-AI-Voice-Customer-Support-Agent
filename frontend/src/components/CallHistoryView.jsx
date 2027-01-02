@@ -223,8 +223,35 @@ export default function CallHistoryView({ user = null, calls, selectedCallId = n
     }
   }, [rawStoredAudio, selectedKey, selectedCall?.call_id]);
   const storedAudioSrc = resolveAudioUrl(rawStoredAudio || cachedAudio);
+  const [authedAudioBlobUrl, setAuthedAudioBlobUrl] = useState(null);
+  const needsAuthAudioFetch = Boolean(storedAudioSrc && /\/api\/calls\/[^/]+\/audio(?:\?|$)/i.test(storedAudioSrc));
+  useEffect(() => {
+    if (!needsAuthAudioFetch) {
+      setAuthedAudioBlobUrl(null);
+      return undefined;
+    }
+    let cancelled = false;
+    let objUrl = null;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(storedAudioSrc, { headers });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (cancelled) return;
+        objUrl = URL.createObjectURL(blob);
+        setAuthedAudioBlobUrl(objUrl);
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+      if (objUrl) {
+        try { URL.revokeObjectURL(objUrl); } catch {}
+      }
+    };
+  }, [storedAudioSrc, needsAuthAudioFetch]);
   const hasRealRecording = Boolean(storedAudioSrc);
-  const audioSrc = storedAudioSrc || generatedUrl || null;
+  const audioSrc = (needsAuthAudioFetch ? authedAudioBlobUrl : storedAudioSrc) || generatedUrl || null;
   const playableText = useMemo(() => {
     if (!selectedCall) return '';
     const summary = String(selectedCall.summary || selectedCall.call_summary || selectedCall.notes || '').trim();

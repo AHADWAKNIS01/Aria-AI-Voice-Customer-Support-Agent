@@ -49,6 +49,15 @@ def _to_order_row(order: dict[str, Any]) -> dict[str, Any]:
     return {k: order[k] for k in _ORDER_COLUMNS if k in order}
 
 
+def _normalize_call_order_id(raw: Any, verified: Any = True) -> str | None:
+    if verified is not True:
+        return None
+    oid = str(raw or "").strip().upper()
+    if not oid or oid in ("N/A", "NA", "NONE", "NULL", "-"):
+        return None
+    return oid
+
+
 def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
     cid = str(record.get("call_id") or record.get("id") or f"CALL-{datetime.now(timezone.utc).strftime('%H%M%S')}").strip()
     call_code = str(record.get("call_code") or record.get("callCode") or cid).strip() or cid
@@ -57,6 +66,7 @@ def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
     sent = str(record.get("customer_sentiment") or record.get("sentiment") or "NEUTRAL").strip().upper()
     if sent not in ("POSITIVE", "NEUTRAL", "NEGATIVE"):
         sent = "NEGATIVE" if sent in ("REVIEW", "NEEDS REVIEW") else "NEUTRAL"
+    is_verified = bool(record.get("customer_verified"))
     normalized = {
         **record,
         "id": str(record.get("id") or cid.lower()),
@@ -64,6 +74,8 @@ def _to_call_row(record: dict[str, Any]) -> dict[str, Any]:
         "call_code": call_code,
         "name": cname,
         "customer_name": cname,
+        "order_id": _normalize_call_order_id(record.get("order_id"), is_verified),
+        "customer_verified": is_verified,
         "status": status_norm,
         "resolution_status": status_norm,
         "customer_sentiment": sent,
@@ -189,11 +201,14 @@ def _merge_with_seeds(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(by_id.values())
 
 
-def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool) -> list[dict[str, Any]]:
+def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_session_id: str | None, include_all: bool, merge_seeds: bool = True) -> list[dict[str, Any]]:
     def _is_shared_seed(o: dict[str, Any]) -> bool:
         return str(o.get("order_id") or "").strip().upper() in SEED_ORDER_IDS
 
-    merged_rows = _merge_with_seeds(rows)
+    merged_rows = _merge_with_seeds(rows) if merge_seeds else [
+        {**r, "order_id": str(r.get("order_id") or "").strip().upper()}
+        for r in rows if str(r.get("order_id") or "").strip()
+    ]
     if include_all:
         selected = merged_rows
     elif user_id:
@@ -217,6 +232,10 @@ def _filter_orders(rows: list[dict[str, Any]], user_id: str | None, guest_sessio
     return sorted(deduped.values(), key=lambda x: str(x.get("order_id") or ""))
 
 
+def _orders_db_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL", "").strip() and os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip())
+
+
 def list_orders(
     user_id: str | None = None,
     guest_session_id: str | None = None,
@@ -226,24 +245,32 @@ def list_orders(
     if sb:
         try:
             res = sb.table("orders").select("*").order("order_id").execute()
-            if res.data is not None:
-                return _filter_orders(res.data, user_id, guest_session_id, include_all)
+            return _filter_orders(res.data or [], user_id, guest_session_id, include_all, merge_seeds=False)
         except Exception as exc:
-            logger.warning("Supabase list_orders failed; falling back to local JSON: %s", exc)
-    with _LOCK:
-        return _filter_orders(list(_read_local()["orders"]), user_id, guest_session_id, include_all)
+            logger.error("Supabase list_orders failed: %s", exc)
+            return []
+    if _orders_db_configured():
+        logger.error("Supabase client unavailable for list_orders; refusing demo/JSON fallback")
+        return []
+    return []
 
 
 def get_order(order_id: str) -> dict[str, Any] | None:
     oid = (order_id or "").strip().upper()
     if not oid:
         return None
-    for o in list_orders(include_all=True):
-        if str(o.get("order_id", "")).strip().upper() == oid:
-            return o
-    for seed in get_seed_orders():
-        if str(seed.get("order_id", "")).strip().upper() == oid:
-            return seed
+    sb = _get_supabase()
+    if sb:
+        try:
+            res = sb.table("orders").select("*").eq("order_id", oid).limit(1).execute()
+            if res.data:
+                return {**res.data[0], "order_id": oid}
+            return None
+        except Exception as exc:
+            logger.error("Supabase get_order(%s) failed: %s", oid, exc)
+            return None
+    if _orders_db_configured():
+        logger.error("Supabase client unavailable for get_order(%s); refusing demo/JSON fallback", oid)
     return None
 
 
@@ -254,54 +281,45 @@ def upsert_order(order: dict[str, Any]) -> dict[str, Any]:
     record = {**order, "order_id": oid}
     record["cancel_eligible"] = record.get("status") == "Processing"
 
-    sb_error: str | None = None
     sb = _get_supabase()
     if sb:
         try:
-            sb.table("orders").upsert(_to_order_row(record), on_conflict="order_id").execute()
+            res = sb.table("orders").upsert(_to_order_row(record), on_conflict="order_id").execute()
+            return {**res.data[0], "order_id": oid} if res.data else record
         except Exception as exc:
-            sb_error = str(exc)
-            logger.warning("Supabase upsert_order(%s) failed; saved to local JSON fallback: %s", oid, exc)
-
-    with _LOCK:
-        data = _read_local()
-        idx = next((i for i, o in enumerate(data["orders"]) if o["order_id"].upper() == oid), None)
-        if idx is None:
-            data["orders"].append(record)
-        else:
-            data["orders"][idx] = {**data["orders"][idx], **record}
-        _write_local(data)
-    return {**record, "storage_warning": sb_error} if sb_error else record
+            logger.error("Supabase upsert_order(%s) failed: %s", oid, exc)
+            raise RuntimeError(f"Couldn't save order to database: {exc}") from exc
+    raise RuntimeError("Supabase is not configured; cannot save order.")
 
 
 def update_order_status(order_id: str, status: str) -> dict[str, Any] | None:
     oid = (order_id or "").strip().upper()
     cancel_eligible = status == "Processing"
-    updated: dict[str, Any] | None = None
+    patch: dict[str, Any] = {"status": status, "cancel_eligible": cancel_eligible}
+    st_low = str(status or "").strip().lower()
+    if st_low == "delivered":
+        patch["est_delivery"] = "Delivered"
+        patch["notes"] = "Order has been delivered."
+    elif st_low == "cancelled":
+        patch["est_delivery"] = "Cancelled"
+        patch["notes"] = "Order has been cancelled."
 
     sb = _get_supabase()
     if sb:
         try:
             res = (
                 sb.table("orders")
-                .update({"status": status, "cancel_eligible": cancel_eligible})
+                .update(patch)
                 .eq("order_id", oid)
                 .execute()
             )
-            if res.data:
-                updated = res.data[0]
+            return res.data[0] if res.data else None
         except Exception as exc:
-            logger.warning("Supabase update_order_status(%s) failed; falling back to local JSON: %s", oid, exc)
-
-    with _LOCK:
-        data = _read_local()
-        for i, o in enumerate(data["orders"]):
-            if o["order_id"].upper() == oid:
-                data["orders"][i] = {**o, "status": status, "cancel_eligible": cancel_eligible}
-                updated = data["orders"][i]
-                break
-        _write_local(data)
-    return updated
+            logger.error("Supabase update_order_status(%s) failed: %s", oid, exc)
+            return None
+    if _orders_db_configured():
+        logger.error("Supabase client unavailable for update_order_status(%s); refusing demo/JSON fallback", oid)
+    return None
 
 
 def reset_demo_data(reset_calls: bool = False) -> list[dict[str, Any]]:
@@ -369,6 +387,8 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
     call_code = str(record.get("call_code") or record.get("callCode") or call_id).strip() or call_id
     status_norm = normalize_call_status(record.get("resolution_status") or record.get("status"))
     cname = str(record.get("customer_name") or record.get("name") or "Customer").strip() or "Customer"
+    is_verified = bool(record.get("customer_verified"))
+    clean_order_id = _normalize_call_order_id(record.get("order_id"), is_verified)
     saved = {
         **record,
         "id": str(record.get("id") or call_id.lower()),
@@ -376,6 +396,8 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
         "call_code": call_code,
         "name": cname,
         "customer_name": cname,
+        "order_id": clean_order_id,
+        "customer_verified": is_verified,
         "resolution_status": status_norm,
         "status": status_norm,
         "audio_url": record.get("audio_url"),
@@ -392,13 +414,41 @@ def save_call(record: dict[str, Any]) -> dict[str, Any]:
 
     sb = _get_supabase()
     if sb:
+        if saved["order_id"]:
+            try:
+                chk = sb.table("orders").select("order_id").eq("order_id", saved["order_id"]).limit(1).execute()
+                if not chk.data:
+                    logger.warning("save_call clearing unknown order_id=%s for call_id=%s", saved["order_id"], call_id)
+                    saved["order_id"] = None
+            except Exception as exc:
+                logger.warning("save_call order check failed; clearing order_id call_id=%s error=%s", call_id, exc)
+                saved["order_id"] = None
         try:
             row = _to_call_row(saved)
-            sb.table("calls").upsert(row, on_conflict="call_id").execute()
-            logger.info("Supabase save_call OK: call_id=%s status=%s", call_id, status_norm)
+            try:
+                sb.table("calls").upsert(row, on_conflict="call_code").execute()
+            except Exception as oc_exc:
+                oc_s = str(oc_exc).lower()
+                if "42p10" in oc_s or "no unique" in oc_s or "on conflict" in oc_s:
+                    logger.warning("calls.call_code unique constraint missing; falling back to on_conflict=call_id")
+                    sb.table("calls").upsert(row, on_conflict="call_id").execute()
+                else:
+                    raise
+            logger.info("Supabase save_call OK: call_id=%s status=%s order_id=%s", call_id, status_norm, saved["order_id"])
         except Exception as exc:
-            logger.error("Supabase save_call FAILED: call_id=%s error=%s", call_id, exc)
-            raise RuntimeError("Couldn't save call") from exc
+            err_s = str(exc)
+            if saved.get("order_id") and ("23503" in err_s or "foreign key" in err_s.lower()):
+                logger.warning("save_call FK violation on order_id; retrying with null call_id=%s", call_id)
+                saved["order_id"] = None
+                try:
+                    sb.table("calls").upsert(_to_call_row(saved), on_conflict="call_id").execute()
+                    logger.info("Supabase save_call OK (order_id=null retry): call_id=%s status=%s", call_id, status_norm)
+                except Exception as exc2:
+                    logger.error("Supabase save_call FAILED: call_id=%s error=%s", call_id, exc2)
+                    raise RuntimeError("Couldn't save call") from exc2
+            else:
+                logger.error("Supabase save_call FAILED: call_id=%s error=%s", call_id, exc)
+                raise RuntimeError("Couldn't save call") from exc
 
     with _LOCK:
         data = _read_local()

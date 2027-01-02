@@ -80,7 +80,8 @@ async def call_llm(
     provider = os.getenv("LLM_PROVIDER", "groq").strip().lower()
     groq_key = os.getenv("GROQ_API_KEY", "").strip()
     sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
-    max_tok = 500 if (reply_length or "").strip().lower() == "detailed" else 220
+    rl = (reply_length or "").strip().lower()
+    max_tok = 500 if rl == "detailed" else 320 if rl == "balanced" else 220
 
     use_sarvam = provider == "sarvam" or not groq_key
     if use_sarvam:
@@ -155,6 +156,154 @@ async def call_llm(
         raise RuntimeError(f"LLM error ({resp.status_code}): {resp.text[:260]}")
     msg = resp.json()["choices"][0]["message"]
     return {k: v for k, v in msg.items() if k != "reasoning"}
+
+
+async def stream_llm_events(
+    messages: list[dict[str, Any]],
+    tools: list[dict[str, Any]] | None = None,
+    reply_length: str = "Short",
+):
+    """Yield {'type':'text','delta':str} as tokens arrive, or {'type':'tool_calls','tool_calls':list}."""
+    provider = os.getenv("LLM_PROVIDER", "groq").strip().lower()
+    groq_key = os.getenv("GROQ_API_KEY", "").strip()
+    sarvam_key = os.getenv("SARVAM_API_KEY", "").strip()
+    rl = (reply_length or "").strip().lower()
+    max_tok = 500 if rl == "detailed" else 320 if rl == "balanced" else 220
+
+    use_sarvam = provider == "sarvam" or not groq_key
+    if use_sarvam:
+        if not sarvam_key:
+            raise RuntimeError("Neither GROQ_API_KEY nor SARVAM_API_KEY is set in backend/.env")
+        url = SARVAM_CHAT_URL
+        headers = {"api-subscription-key": sarvam_key, "Content-Type": "application/json"}
+        body: dict[str, Any] = {
+            "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
+            "messages": messages,
+            "temperature": 0.3,
+            "max_tokens": max_tok,
+            "stream": True,
+        }
+    else:
+        url = GROQ_CHAT_URL
+        model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        headers = {"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"}
+        body = {
+            "model": model,
+            "messages": messages,
+            "temperature": 0.3,
+            "max_completion_tokens": max_tok,
+            "stream": True,
+        }
+        if "gpt-oss" in model.lower():
+            body["reasoning_effort"] = "low"
+            body["reasoning_format"] = "hidden"
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+
+    client = get_http_client()
+    attempts = [(url, headers, body, use_sarvam)]
+    if not use_sarvam and sarvam_key:
+        fb_body: dict[str, Any] = {
+            "model": os.getenv("SARVAM_LLM_MODEL", "sarvam-105b"),
+            "messages": messages,
+            "temperature": 0.3,
+            "max_tokens": max_tok,
+            "stream": True,
+        }
+        if tools:
+            fb_body["tools"] = tools
+            fb_body["tool_choice"] = "auto"
+        attempts.append((SARVAM_CHAT_URL, {"api-subscription-key": sarvam_key, "Content-Type": "application/json"}, fb_body, True))
+
+    last_err: Exception | None = None
+    for a_url, a_headers, a_body, is_sarvam in attempts:
+        emitted_any = False
+        try:
+            async with client.stream("POST", a_url, headers=a_headers, json=a_body, timeout=25.0) as resp:
+                if resp.status_code == 400 and not is_sarvam:
+                    err_txt = (await resp.aread()).decode("utf-8", errors="ignore").lower()
+                    retry_body = dict(a_body)
+                    changed = False
+                    if "reasoning_format" in err_txt and "reasoning_format" in retry_body:
+                        retry_body.pop("reasoning_format", None); changed = True
+                    if "reasoning_effort" in err_txt and "reasoning_effort" in retry_body:
+                        retry_body.pop("reasoning_effort", None); changed = True
+                    if "max_completion_tokens" in err_txt and "max_completion_tokens" in retry_body:
+                        retry_body["max_tokens"] = retry_body.pop("max_completion_tokens"); changed = True
+                    if changed:
+                        async with client.stream("POST", a_url, headers=a_headers, json=retry_body, timeout=25.0) as resp2:
+                            if resp2.status_code >= 400:
+                                raise RuntimeError(f"LLM stream error ({resp2.status_code}): {(await resp2.aread()).decode('utf-8', 'ignore')[:220]}")
+                            tc_acc: dict[int, dict[str, Any]] = {}
+                            async for line in resp2.aiter_lines():
+                                if not line.startswith("data:"):
+                                    continue
+                                raw = line[5:].strip()
+                                if raw == "[DONE]":
+                                    break
+                                if not raw:
+                                    continue
+                                chunk = json.loads(raw)
+                                delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
+                                txt = delta.get("content")
+                                if txt:
+                                    emitted_any = True
+                                    yield {"type": "text", "delta": txt}
+                                for tcd in (delta.get("tool_calls") or []):
+                                    idx = int(tcd.get("index", 0))
+                                    ent = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                                    if tcd.get("id"):
+                                        ent["id"] = tcd["id"]
+                                    fn = tcd.get("function") or {}
+                                    if fn.get("name"):
+                                        ent["function"]["name"] += fn["name"]
+                                    if fn.get("arguments"):
+                                        ent["function"]["arguments"] += fn["arguments"]
+                            if tc_acc:
+                                emitted_any = True
+                                yield {"type": "tool_calls", "tool_calls": [tc_acc[k] for k in sorted(tc_acc)]}
+                            return
+                    raise RuntimeError(f"LLM stream error (400): {err_txt[:220]}")
+
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"LLM stream error ({resp.status_code}): {(await resp.aread()).decode('utf-8', 'ignore')[:220]}")
+
+                tc_acc = {}
+                async for line in resp.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if raw == "[DONE]":
+                        break
+                    if not raw:
+                        continue
+                    chunk = json.loads(raw)
+                    delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
+                    txt = delta.get("content")
+                    if txt:
+                        emitted_any = True
+                        yield {"type": "text", "delta": txt}
+                    for tcd in (delta.get("tool_calls") or []):
+                        idx = int(tcd.get("index", 0))
+                        ent = tc_acc.setdefault(idx, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                        if tcd.get("id"):
+                            ent["id"] = tcd["id"]
+                        fn = tcd.get("function") or {}
+                        if fn.get("name"):
+                            ent["function"]["name"] += fn["name"]
+                        if fn.get("arguments"):
+                            ent["function"]["arguments"] += fn["arguments"]
+                if tc_acc:
+                    emitted_any = True
+                    yield {"type": "tool_calls", "tool_calls": [tc_acc[k] for k in sorted(tc_acc)]}
+                return
+        except Exception as exc:
+            last_err = exc
+            if emitted_any:
+                raise
+    if last_err:
+        raise last_err
 
 
 async def sarvam_tts(

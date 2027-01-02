@@ -84,6 +84,196 @@
   ],
   "calls": [
     {
+      "call_id": "CALL-MYDYDK9P-78CE",
+      "customer_name": "ahad",
+      "customer_intent": "ORDER_STATUS",
+      "order_id": null,
+      "customer_verified": false,
+      "resolution_status": "unresolved",
+      "tools_used": [
+        "get_order_details",
+        "end_call"
+      ],
+      "handed_off_to_human": false,
+      "language": "Auto-detect",
+      "customer_sentiment": "NEUTRAL",
+      "voice_settings": {
+        "speed": 1,
+        "tone": "Luxury Concierge",
+        "reply_length": "Balanced",
+        "voice": "elena-warm",
+        "voice_name": "Elena"
+      },
+      "call_summary": "Call ended (unresolved). Status: unresolved.",
+      "audio_url": "https://acljpqteuttlrrfnknbp.supabase.co/storage/v1/object/public/call-recordings/CALL-MYDYDK9P-78CE.webm",
+      "duration_sec": 132,
+      "transcript": [
+        {
+          "time": "00:00",
+          "speaker": "AI",
+          "text": "Hello! Welcome to Aura Skincare. I'm Elena. How can I help you today?",
+          "latency": null
+        },
+        {
+          "time": "00:33",
+          "speaker": "Customer",
+          "text": "Hello, my name is Abdulahad.",
+          "latency": null
+        },
+        {
+          "time": "00:33",
+          "speaker": "AI",
+          "text": "Hi Abdulahad, how may I assist you with your Aura Skincare order today?",
+          "latency": {
+            "stt_ms": 138,
+            "llm_ms": 464,
+            "tts_ms": 661,
+            "total_ms": 1597
+          }
+        },
+        {
+          "time": "00:45",
+          "speaker": "Customer",
+          "text": "My order is missing.",
+          "latency": null
+        },
+        {
+          "time": "00:45",
+          "speaker": "AI",
+          "text": "Certainly, could you please share your order ID and the last four digits of your registered phone number?",
+          "latency": {
+            "stt_ms": 196,
+            "llm_ms": 130,
+            "tts_ms": 756,
+            "total_ms": 1824
+          }
+        },
+        {
+          "time": "00:56",
+          "speaker": "Customer",
+          "text": "Order ID 1014321.",
+          "latency": null
+        },
+        {
+          "time": "00:56",
+          "speaker": "AI",
+          "text": "Kindly provide the last four digits of the phone number linked to this order, please.",
+          "latency": {
+            "stt_ms": 171,
+            "llm_ms": 136,
+            "tts_ms": 621,
+            "total_ms": 1249
+          }
+        },
+        {
+          "time": "01:06",
+          "speaker": "Customer",
+          "text": "Order ID R.",
+          "latency": null
+        },
+        {
+          "time": "01:06",
+          "speaker": "AI",
+          "text": "Apologies, I still need the last four digits of the phone number for order 1014321. This is your second attempt; may I have those digits, please?",
+          "latency": {
+            "stt_ms": 175,
+            "llm_ms": 547,
+            "tts_ms": 1190,
+            "total_ms": 2237
+          }
+        },
+        {
+          "time": "01:22",
+          "speaker": "Customer",
+          "text": "I want to change my order.",
+          "latency": null
+        },
+        {
+          "time": "01:22",
+          "speaker": "AI",
+          "text": "Certainly, may I have the last four digits of the phone number associated with order 1014321 to proceed?",
+          "latency": {
+            "stt_ms": 145,
+            "llm_ms": 196,
+            "tts_ms": 1018,
+            "total_ms": 1675
+          }
+        },
+        {
+          "time": "01:38",
+          "speaker": "Customer",
+          "text": "Sorry, I have the wrong order order ID.",
+          "latency": null
+        },
+        {
+          "time": "01:38",
+          "speaker": "AI",
+          "text": "I’m sorry for the inconvenience. Please provide the correct order ID along with the last four digits of the phone number linked to it; this is your final attempt.",
+          "latency": {
+            "stt_ms": 151,
+            "llm_ms": 352,
+            "tts_ms": 2609,
+            "total_ms": 3445
+          }
+        },
+        {
+          "time": "01:50",
+          "speaker": "Customer",
+          "text": "ORD-101 and 4321.",
+          "latency": null
+        },
+        {
+          "time": "01:50",
+          "speaker": "Tool",
+          "text": "get_order_details({\"order_id\":\"ORD-101\",\"phone_last4\":\"4321\"}) → 403",
+          "latency": null
+        },
+        {
+          "time": "01:50",
+          "speaker": "AI",
+          "text": "I’m sorry, the details didn’t match. Could you please reconfirm the order ID and the last four digits of the phone number? This is your second attempt.",
+          "latency": {
+            "stt_ms": 165,
+            "llm_ms": 617,
+            "tts_ms": 1208,
+            "total_ms": 2304
+          }
+        },
+        {
+          "time": "02:08",
+          "speaker": "Customer",
+          "text": "Order ID is 103 and.",
+          "latency": null
+        },
+        {
+          "time": "02:08",
+          "speaker": "Tool",
+          "text": "end_call({\"status\":\"unresolved\",\"summary\":\"Failed to verify order after multiple attempts\"}) → 200",
+          "latency": null
+        },
+        {
+          "time": "02:08",
+          "speaker": "AI",
+          "text": "Apologies … … … ... ...",
+          "latency": {
+            "stt_ms": 147,
+            "llm_ms": 657,
+            "tts_ms": 603,
+            "total_ms": 1829
+          }
+        }
+      ],
+      "action_items": [],
+      "user_id": "15f45b75-ffa3-46ea-939a-ad911e117687",
+      "user_email": "ahadwaknis1@gmail.com",
+      "guest_session_id": null,
+      "status": "unresolved",
+      "name": "ahad",
+      "id": "call-mydydk9p-78ce",
+      "call_code": "CALL-MYDYDK9P-78CE",
+      "created_at": "2027-01-02T05:02:23.291700+00:00"
+    },
+    {
       "call_id": "CALL-MYDXZDMN-F387",
       "customer_name": "ahad",
       "customer_intent": "GENERAL_INQUIRY",

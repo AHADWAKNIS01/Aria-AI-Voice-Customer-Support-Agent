@@ -42,7 +42,9 @@ import {
   Zap,
   Shield,
   ArrowLeft,
-  Plus
+  Plus,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import {
   AI_CONFIG_KEY,
@@ -100,9 +102,17 @@ const TONES = [
 ];
 
 const REPLY_LENGTHS = [
-  { id: 'Short', sub: '1–2 sentences · ~35 words max', defaultWords: 35 },
+  { id: 'Short', sub: '1–2 sentences · ~30 words max', defaultWords: 30 },
+  { id: 'Balanced', sub: '2–3 sentences · ~60 words max', defaultWords: 60 },
   { id: 'Detailed', sub: '3–5 sentences · ~100 words max', defaultWords: 100 }
 ];
+
+const replyLengthForWords = (w) => {
+  const n = Number(w) || 30;
+  if (n <= 45) return 'Short';
+  if (n <= 80) return 'Balanced';
+  return 'Detailed';
+};
 
 const DEFAULT_AUDIT = [];
 
@@ -354,6 +364,12 @@ export default function AdminPortal({
   // Navigation & UI
   const [activePage, setActivePage] = useState(initialTab);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem('aria_admin_sidebar_collapsed') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('aria_admin_sidebar_collapsed', sidebarCollapsed ? '1' : '0'); } catch {}
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (initialTab) setActivePage(initialTab);
@@ -573,8 +589,35 @@ export default function AdminPortal({
   );
   const selectedCallKey = getCid(selectedCall);
   const storedCallAudioUrl = resolveAudioUrl(selectedCall?.audio_url || selectedCall?.recording_url || null);
+  const [authedCallBlobUrl, setAuthedCallBlobUrl] = useState(null);
+  const needsAuthCallAudio = Boolean(storedCallAudioUrl && /\/api\/calls\/[^/]+\/audio(?:\?|$)/i.test(storedCallAudioUrl));
+  useEffect(() => {
+    if (!needsAuthCallAudio) {
+      setAuthedCallBlobUrl(null);
+      return undefined;
+    }
+    let cancelled = false;
+    let objUrl = null;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(storedCallAudioUrl, { headers });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (cancelled) return;
+        objUrl = URL.createObjectURL(blob);
+        setAuthedCallBlobUrl(objUrl);
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+      if (objUrl) {
+        try { URL.revokeObjectURL(objUrl); } catch {}
+      }
+    };
+  }, [storedCallAudioUrl, needsAuthCallAudio]);
   const hasRealCallRecording = Boolean(storedCallAudioUrl);
-  const activeCallAudioSrc = storedCallAudioUrl || callGeneratedUrl || null;
+  const activeCallAudioSrc = (needsAuthCallAudio ? authedCallBlobUrl : storedCallAudioUrl) || callGeneratedUrl || null;
   const callSummaryText = useMemo(
     () => String(selectedCall?.call_summary || selectedCall?.summary || selectedCall?.notes || '').trim().slice(0, 480),
     [selectedCall]
@@ -869,7 +912,10 @@ export default function AdminPortal({
       form.append('text_override', p);
       const authHeaders = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/voice/turn`, { method: 'POST', headers: authHeaders, body: form });
-      if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.detail || `Backend returned ${res.status}`);
+      }
       const data = await res.json();
       setSimReply(data.reply_text || 'No reply text returned.');
       if (data.audio_base64) playBase64Wav(data.audio_base64);
@@ -932,8 +978,7 @@ export default function AdminPortal({
 
   const filteredOrders = useMemo(() => {
     const q = orderSearch.trim().toLowerCase();
-    const base = orders.length > 0 ? orders : INITIAL_ORDERS;
-    return base.filter((o) => {
+    return orders.filter((o) => {
       const matchStatus = orderStatusFilter === 'All' || o.status === orderStatusFilter;
       const matchQ = !q || (o.order_id || '').toLowerCase().includes(q) || (o.customer_name || '').toLowerCase().includes(q) || (o.items || '').toLowerCase().includes(q);
       return matchStatus && matchQ;
@@ -967,7 +1012,10 @@ export default function AdminPortal({
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify(nextOrder)
       });
-      if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody?.detail || `Backend returned ${res.status}`);
+      }
       const saved = await res.json();
       setOrders?.((prev) => prev.map((o) => (o.order_id === orderId ? { ...o, ...saved } : o)));
       onNotify?.(label);
@@ -979,8 +1027,17 @@ export default function AdminPortal({
     }
   };
 
-  const updateOrderStatus = (orderId, nextStatus) =>
-    persistOrderUpdate(orderId, { status: nextStatus, cancel_eligible: nextStatus === 'Processing' }, `${orderId} updated to ${nextStatus}`);
+  const updateOrderStatus = (orderId, nextStatus) => {
+    const patch = { status: nextStatus, cancel_eligible: nextStatus === 'Processing' };
+    if (nextStatus === 'Delivered') {
+      patch.est_delivery = 'Delivered';
+      patch.notes = 'Order has been delivered.';
+    } else if (nextStatus === 'Cancelled') {
+      patch.est_delivery = 'Cancelled';
+      patch.notes = 'Order has been cancelled.';
+    }
+    return persistOrderUpdate(orderId, patch, `${orderId} updated to ${nextStatus}`);
+  };
 
   const dashCalls = useMemo(
     () => (Array.isArray(dashData?.calls) ? dashData.calls : calls.filter((c) => String(c.user_email || '').trim())),
@@ -1101,16 +1158,36 @@ export default function AdminPortal({
       {styleBlock}
       {ambientBackdrop}
 
-      <div className="relative z-10 flex min-h-screen p-3 gap-3 items-start">
+      <div className="relative z-10 flex min-h-screen p-3 gap-4 items-start">
         {mobileSidebarOpen && <div onClick={() => setMobileSidebarOpen(false)} className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden" />}
 
-        <aside className={`fixed lg:sticky lg:top-0 lg:h-[calc(100vh-1.5rem)] lg:self-start inset-y-3 left-3 z-50 w-[260px] shrink-0 aura-brushed-metal border border-white/[0.08] rounded-2xl p-4 flex flex-col justify-between overflow-hidden transition-transform duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
+        <aside className={`fixed lg:sticky lg:top-3 lg:h-[calc(100vh-1.5rem)] lg:self-start inset-y-3 left-3 z-50 w-[256px] ${sidebarCollapsed ? 'lg:w-[72px] lg:px-2.5' : 'lg:w-[256px]'} shrink-0 aura-brushed-metal border border-white/[0.08] rounded-xl p-4 flex flex-col justify-between overflow-hidden transition-all duration-300 lg:translate-x-0 ${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-[120%]'}`}>
           <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
-            <div className="flex items-center justify-between px-1 pb-5 mb-4 border-b border-white/[0.08]">
-              <AriaLogo size={26} showBadge />
-              <button type="button" onClick={() => setMobileSidebarOpen(false)} className="lg:hidden p-1.5 rounded-lg text-[#9CA3AF] hover:text-white"><X className="w-4 h-4" /></button>
+            <div className={`flex items-center pb-4 mb-4 border-b border-white/[0.08] ${sidebarCollapsed ? 'lg:justify-center lg:px-0 justify-between px-1' : 'justify-between px-1'}`}>
+              {!sidebarCollapsed && <AriaLogo size={26} showBadge />}
+              {sidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={() => setSidebarCollapsed(false)}
+                  title="Expand sidebar"
+                  aria-label="Expand sidebar"
+                  className="hidden lg:flex w-9 h-9 items-center justify-center rounded-lg text-[#D1D5DB] hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <PanelLeftOpen className="w-4 h-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(true)}
+                title="Collapse sidebar"
+                aria-label="Collapse sidebar"
+                className={`${sidebarCollapsed ? 'hidden' : 'hidden lg:flex'} p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/[0.06] cursor-pointer`}
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => setMobileSidebarOpen(false)} aria-label="Close menu" className="lg:hidden p-1.5 rounded-lg text-[#9CA3AF] hover:text-white"><X className="w-4 h-4" /></button>
             </div>
-            <nav className="space-y-1.5">
+            <nav className={`space-y-1.5 ${sidebarCollapsed ? 'lg:flex lg:flex-col lg:items-center' : ''}`}>
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activePage === item.id;
@@ -1118,41 +1195,68 @@ export default function AdminPortal({
                   <button
                     key={item.id}
                     type="button"
+                    title={item.label}
+                    aria-label={item.label}
                     onClick={() => { changePage(item.id); setMobileSidebarOpen(false); }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-medium transition-all cursor-pointer ${
+                    className={`flex items-center transition-all cursor-pointer rounded-xl text-[13.5px] font-medium ${
+                      sidebarCollapsed ? 'w-full px-3.5 py-2.5 gap-3 lg:w-[44px] lg:h-[44px] lg:p-0 lg:justify-center lg:gap-0' : 'w-full px-3.5 py-2.5 gap-3'
+                    } ${
                       active ? 'bg-gradient-to-r from-purple-600 to-violet-500 text-white shadow-sm' : 'text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className={sidebarCollapsed ? 'lg:hidden' : ''}>{item.label}</span>
                   </button>
                 );
               })}
             </nav>
           </div>
 
-          <div className="space-y-2.5 mt-6">
+          <div className={`mt-4 shrink-0 ${sidebarCollapsed ? 'space-y-2.5 lg:flex lg:flex-col lg:items-center lg:space-y-2' : 'space-y-2.5'}`}>
             {onBackToSite && (
-              <button type="button" onClick={onBackToSite} className="w-full py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#D1D5DB] text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer">
-                <ArrowLeft className="w-3.5 h-3.5" />Back to Storefront
+              <button
+                type="button"
+                onClick={onBackToSite}
+                title="Back to Storefront"
+                aria-label="Back to Storefront"
+                className={`rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#D1D5DB] text-[12px] font-medium flex items-center justify-center cursor-pointer ${
+                  sidebarCollapsed ? 'w-full py-2 gap-1.5 lg:w-[44px] lg:h-[44px] lg:p-0 lg:gap-0' : 'w-full py-2 gap-1.5'
+                }`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Back to Storefront</span>
               </button>
             )}
-            <div className="aria-glass rounded-xl p-3 space-y-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[12px] font-bold text-white shrink-0">{initialsOf(session.name || 'Admin')}</div>
-                <div className="min-w-0">
+            <div className={sidebarCollapsed ? 'aria-glass rounded-xl p-3 space-y-2.5 w-full lg:bg-transparent lg:border-0 lg:shadow-none lg:backdrop-blur-none lg:p-0 lg:flex lg:flex-col lg:items-center lg:space-y-2' : 'aria-glass rounded-xl p-3 space-y-2.5'}>
+              <div className={`flex items-center ${sidebarCollapsed ? 'gap-2.5 lg:justify-center lg:gap-0' : 'gap-2.5'}`}>
+                <div
+                  title={`${session.name} (${user?.email || session.email || 'admin'})`}
+                  className={`${sidebarCollapsed ? 'w-9 h-9 lg:w-[44px] lg:h-[44px]' : 'w-9 h-9'} rounded-full bg-gradient-to-br from-purple-500 to-teal-400 flex items-center justify-center text-[12px] font-bold text-white shrink-0`}
+                >
+                  {initialsOf(session.name || 'Admin')}
+                </div>
+                <div className={`min-w-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                   <div className="text-[13px] font-semibold text-white truncate">{session.name}</div>
                   <div className="text-[11px] text-[#9CA3AF] truncate">{user?.email || session.email || 'admin@gmail.com'}</div>
                 </div>
               </div>
-              <button type="button" onClick={handleLogout} className="w-full py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer">
-                <LogOut className="w-3.5 h-3.5" />Sign Out
+              <button
+                type="button"
+                onClick={handleLogout}
+                title="Sign Out"
+                aria-label="Sign Out"
+                className={`rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 text-[12px] font-medium flex items-center justify-center cursor-pointer ${
+                  sidebarCollapsed ? 'w-full py-1.5 gap-1.5 lg:w-[44px] lg:h-[44px] lg:p-0 lg:gap-0' : 'w-full py-1.5 gap-1.5'
+                }`}
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span className={sidebarCollapsed ? 'lg:hidden' : ''}>Sign Out</span>
               </button>
             </div>
           </div>
         </aside>
 
-        <div className="flex-1 min-w-0 flex flex-col gap-3">
+        <div className="flex-1 min-w-0 flex flex-col gap-4 transition-all duration-300">
           <header className="aura-brushed-metal border border-white/[0.08] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <button type="button" onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 rounded-xl aria-glass text-[#D1D5DB]"><Menu className="w-4 h-4" /></button>
@@ -1220,7 +1324,7 @@ export default function AdminPortal({
                 });
                 return (
                   <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 min-[1400px]:grid-cols-6 gap-3">
                       {[
                         { label: 'Total Users', value: dashError ? '—' : String(totalUsers), delta: 'Live', icon: Shield },
                         { label: 'Recorded Calls', value: dashError ? '—' : String(totalCalls), delta: 'Live', icon: PhoneCall },
@@ -1231,27 +1335,30 @@ export default function AdminPortal({
                       ].map((kpi) => {
                         const Icon = kpi.icon;
                         return (
-                          <div key={kpi.label} className="aria-glass rounded-xl p-4 flex flex-col justify-between gap-2">
-                            <div className="flex items-center justify-between text-[#9CA3AF] text-[12px]"><span>{kpi.label}</span><Icon className="w-4 h-4 text-[#C084FC]" /></div>
-                            <div className="flex items-end justify-between">
-                              <span className="text-[28px] font-semibold text-white tabular-nums leading-none">{kpi.value}</span>
-                              <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 tabular-nums">{kpi.delta}</span>
+                          <div key={kpi.label} className="aria-glass rounded-xl p-[14px] h-[96px] flex flex-col justify-between">
+                            <div className="flex items-center justify-between gap-2 text-[#9CA3AF] text-[12px] leading-tight">
+                              <span className="truncate">{kpi.label}</span>
+                              <Icon className="w-4 h-4 text-[#C084FC] shrink-0" />
+                            </div>
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="text-[24px] font-semibold text-white tabular-nums leading-none">{kpi.value}</span>
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 tabular-nums shrink-0">{kpi.delta}</span>
                             </div>
                           </div>
                         );
                       })}
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {[
                         { label: 'Solved', value: dashError ? '—' : solved, cls: 'text-emerald-300 border-emerald-400/25 bg-emerald-500/10' },
                         { label: 'Unresolved', value: dashError ? '—' : unresolved, cls: 'text-amber-300 border-amber-400/25 bg-amber-500/10' },
                         { label: 'Unverified', value: dashError ? '—' : unverified, cls: 'text-rose-300 border-rose-400/25 bg-rose-500/10' },
                         { label: 'Incomplete', value: dashError ? '—' : incomplete, cls: 'text-[#D1D5DB] border-white/15 bg-white/[0.04]' }
                       ].map((st) => (
-                        <div key={st.label} className={`rounded-xl border px-3.5 py-2.5 flex items-center justify-between ${st.cls}`}>
+                        <div key={st.label} className={`h-[48px] rounded-xl border px-4 flex items-center justify-between ${st.cls}`}>
                           <span className="text-[12px] font-medium">{st.label}</span>
-                          <span className="text-[18px] font-semibold tabular-nums">{st.value}</span>
+                          <span className="text-[16px] font-semibold tabular-nums">{st.value}</span>
                         </div>
                       ))}
                     </div>
@@ -1264,7 +1371,7 @@ export default function AdminPortal({
                           <input id="admin-users-search" name="adminUsersSearch" type="text" value={userSearch} onChange={(e) => setUserSearch(e.target.value)} placeholder="Search user email..." className="w-full h-8 pl-8 pr-3 rounded-lg bg-[#101217]/80 border border-white/10 text-[12px] text-white outline-none focus:border-purple-400/50" />
                         </div>
                       </div>
-                      <div className="overflow-x-auto">
+                      <div className="overflow-auto max-h-[280px]">
                         <table className="w-full text-left text-[12px] min-w-[700px]">
                           <thead>
                             <tr className="text-[#9CA3AF] border-b border-white/[0.08] text-[11px]">
@@ -1280,17 +1387,17 @@ export default function AdminPortal({
                           </thead>
                           <tbody>
                             {dashUsers.length === 0 ? (
-                              <tr><td colSpan={8} className="py-5 text-center text-[#6B7280]">{dashError ? 'Unable to load users.' : 'No users found.'}</td></tr>
+                              <tr><td colSpan={8} className="h-[40px] px-2 text-center text-[#6B7280]">{dashError ? 'Unable to load users.' : 'No users found.'}</td></tr>
                             ) : dashUsers.map((u) => (
-                              <tr key={u.email} className="border-b border-white/[0.05] hover:bg-white/[0.03] tabular-nums">
-                                <td className="py-2.5 px-2 text-[#5EEAD4] font-medium">{u.email}</td>
-                                <td className="py-2.5 px-2 text-white font-semibold">{u.total_calls}</td>
-                                <td className="py-2.5 px-2 text-emerald-300">{u.solved}</td>
-                                <td className="py-2.5 px-2 text-amber-300">{u.unresolved}</td>
-                                <td className="py-2.5 px-2 text-rose-300">{u.unverified}</td>
-                                <td className="py-2.5 px-2 text-[#9CA3AF]">{u.incomplete}</td>
-                                <td className="py-2.5 px-2 text-[#D1D5DB]">{formatSec(u.avg_duration_sec)}</td>
-                                <td className="py-2.5 px-2 text-[#9CA3AF]">{u.last_call_at ? new Date(u.last_call_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
+                              <tr key={u.email} className="h-[40px] border-b border-white/[0.05] hover:bg-white/[0.03] tabular-nums whitespace-nowrap">
+                                <td className="px-2 text-[#5EEAD4] font-medium">{u.email}</td>
+                                <td className="px-2 text-white font-semibold">{u.total_calls}</td>
+                                <td className="px-2 text-emerald-300">{u.solved}</td>
+                                <td className="px-2 text-amber-300">{u.unresolved}</td>
+                                <td className="px-2 text-rose-300">{u.unverified}</td>
+                                <td className="px-2 text-[#9CA3AF]">{u.incomplete}</td>
+                                <td className="px-2 text-[#D1D5DB]">{formatSec(u.avg_duration_sec)}</td>
+                                <td className="px-2 text-[#9CA3AF]">{u.last_call_at ? new Date(u.last_call_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -1317,8 +1424,8 @@ export default function AdminPortal({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-                <div className="lg:col-span-7 aria-glass rounded-xl p-5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+                <div className="aria-glass rounded-xl p-5 flex flex-col">
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h2 className="text-[15px] font-semibold text-white">Call Volume &amp; AI Resolution Trend</h2>
@@ -1330,7 +1437,7 @@ export default function AdminPortal({
                       ))}
                     </div>
                   </div>
-                  <div className="relative h-52 w-full">
+                  <div className="relative h-[280px] w-full">
                     {trendData.every((d) => d.calls === 0) ? (
                       <div className="h-full flex items-center justify-center text-[12.5px] text-[#6B7280]">No calls in this period</div>
                     ) : (
@@ -1361,10 +1468,10 @@ export default function AdminPortal({
                   </div>
                 </div>
 
-                <div className="lg:col-span-5 aria-glass rounded-xl p-5 flex flex-col justify-between gap-4">
+                <div className="aria-glass rounded-xl p-5 flex flex-col gap-4">
                   <h2 className="text-[15px] font-semibold text-white">Sentiment &amp; Intent Breakdown</h2>
                   {dashCalls.length === 0 ? (
-                    <div className="flex-1 flex items-center justify-center py-10 text-[12.5px] text-[#6B7280]">No data yet</div>
+                    <div className="h-[280px] flex items-center justify-center text-[12.5px] text-[#6B7280]">No data yet</div>
                   ) : (
                     <>
                       <div className="flex items-center gap-5">
@@ -1407,13 +1514,13 @@ export default function AdminPortal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                <div className="lg:col-span-7 aria-glass rounded-xl p-5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+                <div className="aria-glass rounded-xl p-5 flex flex-col">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold text-white">Recent Customer Calls</h2>
                     <button type="button" onClick={() => changePage('calls')} className="text-[12px] text-[#C084FC] hover:underline cursor-pointer">View All →</button>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
                     {dashCalls.length === 0 ? (
                       <div className="py-6 text-center text-[12.5px] text-[#6B7280]">No calls yet</div>
                     ) : dashCalls.slice(0, 4).map((c) => {
@@ -1438,12 +1545,12 @@ export default function AdminPortal({
                     })}
                   </div>
                 </div>
-                <div className="lg:col-span-5 aria-glass rounded-xl p-5">
+                <div className="aria-glass rounded-xl p-5 flex flex-col">
                   <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold text-white">Recent Aura Skincare Orders</h2>
                     <button type="button" onClick={() => setActivePage('orders')} className="text-[12px] text-[#5EEAD4] hover:underline cursor-pointer">Manage →</button>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
                     {[...(Array.isArray(dashData?.orders) ? dashData.orders : orders)]
                       .sort((a, b) => {
                         const dt = String(b.created_at || '').localeCompare(String(a.created_at || ''));
@@ -1518,7 +1625,7 @@ export default function AdminPortal({
                   <div className="aria-glass rounded-xl p-5 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Volume2 className="w-4 h-4 text-[#5EEAD4]" />2. Speaking Speed &amp; Pitch</h2>
+                        <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><Volume2 className="w-4 h-4 text-[#5EEAD4]" />2. Speaking Speed</h2>
                         <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-300">Live (next reply)</span>
                       </div>
                       <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 border border-teal-400/40 text-teal-200 text-[12px] font-semibold tabular-nums">{draftConfig.speed.toFixed(2)}x</span>
@@ -1528,13 +1635,6 @@ export default function AdminPortal({
                       {[['0.7x Slow', 0.7], ['1.0x Normal', 1.0], ['1.15x Brisk', 1.15], ['1.3x Fast', 1.3]].map(([label, val]) => (
                         <button key={label} type="button" onClick={() => setDraftConfig((d) => ({ ...d, speed: val }))} className={`px-3 py-1 rounded-full text-[11.5px] font-medium border tabular-nums cursor-pointer ${Math.abs(draftConfig.speed - val) < 0.01 ? 'bg-teal-500/25 border-teal-400/50 text-teal-100' : 'bg-white/[0.04] border-white/10 text-[#D1D5DB]'}`}>{label}</button>
                       ))}
-                    </div>
-                    <div className="pt-2 border-t border-white/[0.07] opacity-60">
-                      <div className="flex items-center justify-between text-[12px] text-[#D1D5DB] mb-1.5">
-                        <span className="flex items-center gap-2">Voice Pitch <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 border border-amber-400/35 text-amber-200">Not supported by provider</span></span>
-                        <span className="tabular-nums text-[#9CA3AF] font-medium">{Number(draftConfig.pitch || 1).toFixed(2)}</span>
-                      </div>
-                      <input type="range" min="0.8" max="1.2" step="0.02" value={draftConfig.pitch} disabled className="aria-slider w-full cursor-not-allowed" />
                     </div>
                   </div>
 
@@ -1560,16 +1660,31 @@ export default function AdminPortal({
                         <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
                       </div>
                       <label className="flex items-center gap-2 text-[12px] text-[#D1D5DB] cursor-pointer">
-                        <input type="checkbox" checked={draftConfig.autoDetectLang} onChange={(e) => setDraftConfig((d) => ({ ...d, autoDetectLang: e.target.checked }))} className="accent-teal-400" />Auto-detect language
+                        <input type="checkbox" checked={draftConfig.autoDetectLang} onChange={(e) => setDraftConfig((d) => ({ ...d, autoDetectLang: e.target.checked, ...(e.target.checked ? { language: 'Auto-detect' } : {}) }))} className="accent-teal-400" />Auto-detect language
                       </label>
                     </div>
+                    {draftConfig.autoDetectLang && (
+                      <div className="text-[11px] text-teal-200 bg-teal-500/10 border border-teal-400/30 rounded-lg px-2.5 py-1.5">
+                        Auto-detect is ON — overrides manual language choice and mirrors the caller&apos;s language.
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
-                      {LANGUAGES.map((l) => (
-                        <button key={l.code} type="button" onClick={() => setDraftConfig((d) => ({ ...d, language: l.code, autoDetectLang: l.code === 'Auto-detect' }))} className={`text-left p-2.5 rounded-xl border cursor-pointer ${draftConfig.language === l.code ? 'bg-indigo-500/25 border-indigo-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'}`}>
-                          <div className="text-[12.5px] font-semibold">{l.label}</div>
-                          <div className="text-[10.5px] text-[#9CA3AF]">{l.sub}</div>
-                        </button>
-                      ))}
+                      {LANGUAGES.map((l) => {
+                        const isOverridden = draftConfig.autoDetectLang && l.code !== 'Auto-detect';
+                        const isSelected = draftConfig.autoDetectLang ? l.code === 'Auto-detect' : draftConfig.language === l.code;
+                        return (
+                          <button
+                            key={l.code}
+                            type="button"
+                            disabled={isOverridden}
+                            onClick={() => setDraftConfig((d) => ({ ...d, language: l.code, autoDetectLang: l.code === 'Auto-detect' }))}
+                            className={`text-left p-2.5 rounded-xl border ${isSelected ? 'bg-indigo-500/25 border-indigo-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'} ${isOverridden ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer'}`}
+                          >
+                            <div className="text-[12.5px] font-semibold">{l.label}</div>
+                            <div className="text-[10.5px] text-[#9CA3AF]">{isOverridden ? 'Overridden' : l.sub}</div>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -1578,7 +1693,7 @@ export default function AdminPortal({
                       <h2 className="text-[15px] font-semibold text-white flex items-center gap-2"><MessageSquare className="w-4 h-4 text-[#C084FC]" />5. Reply Length &amp; Custom Instructions</h2>
                       <span className="px-2 py-0.5 rounded-full text-[10.5px] bg-white/[0.06] border border-white/10 text-[#9CA3AF]">Applies from next call</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       {REPLY_LENGTHS.map((rl) => (
                         <button key={rl.id} type="button" onClick={() => setDraftConfig((d) => ({ ...d, replyLength: rl.id, maxWords: rl.defaultWords }))} className={`text-left p-3.5 rounded-xl border cursor-pointer ${draftConfig.replyLength === rl.id ? 'bg-purple-500/20 border-purple-400/60 text-white' : 'bg-white/[0.03] border-white/[0.08] text-[#D1D5DB]'}`}>
                           <div className="text-[13.5px] font-semibold">{rl.id}</div>
@@ -1587,8 +1702,8 @@ export default function AdminPortal({
                       ))}
                     </div>
                     <div>
-                      <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Max Words per Reply</span><span className="tabular-nums text-white font-semibold">{draftConfig.maxWords} words</span></div>
-                      <input type="range" min="20" max="140" step="5" value={draftConfig.maxWords} onChange={(e) => setDraftConfig((d) => ({ ...d, maxWords: parseInt(e.target.value, 10) }))} className="aria-slider w-full" />
+                      <div className="flex justify-between text-[12px] text-[#D1D5DB] mb-1.5"><span>Max Words per Reply</span><span className="tabular-nums text-white font-semibold">{draftConfig.maxWords} words ({replyLengthForWords(draftConfig.maxWords)})</span></div>
+                      <input type="range" min="15" max="140" step="5" value={draftConfig.maxWords} onChange={(e) => { const w = parseInt(e.target.value, 10); setDraftConfig((d) => ({ ...d, maxWords: w, replyLength: replyLengthForWords(w) })); }} className="aria-slider w-full" />
                     </div>
                     <div className="pt-2 border-t border-white/[0.07]">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -1616,8 +1731,15 @@ export default function AdminPortal({
                         <div className="space-y-3">
                           <h2 className="text-[14px] font-semibold text-white">6. Behavior &amp; Guardrails</h2>
                           {[
-                            ['requireVerification', 'Require Order ID + Last 4 phone digits before lookup'],
-                            ['confirmCancel', 'Confirm explicitly before cancel_order'],
+                            'Require Order ID + Last 4 phone digits before lookup',
+                            'Confirm explicitly before cancel_order'
+                          ].map((label) => (
+                            <div key={label} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[12.5px] text-[#D1D5DB]">
+                              <span>{label}</span>
+                              <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 shrink-0">Always on</span>
+                            </div>
+                          ))}
+                          {[
                             ['readOrderIdsSlowly', 'Read Order IDs slowly'],
                             ['autoEscalateFrustrated', 'Auto-escalate frustrated callers']
                           ].map(([key, label]) => (
@@ -1662,7 +1784,7 @@ export default function AdminPortal({
                       <span className="px-2.5 py-0.5 rounded-full bg-purple-500/20 text-purple-200 border border-purple-400/35">{VOICES.find((v) => v.id === draftConfig.voiceId)?.name}</span>
                       <span className="px-2.5 py-0.5 rounded-full bg-teal-500/20 text-teal-200 border border-teal-400/35 tabular-nums">{draftConfig.speed.toFixed(2)}x</span>
                       <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/35">{draftConfig.tone}</span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-white border border-white/15">{LANGUAGES.find((l) => l.code === draftConfig.language)?.label}</span>
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] text-white border border-white/15">{draftConfig.autoDetectLang ? 'Auto-detect' : LANGUAGES.find((l) => l.code === draftConfig.language)?.label}</span>
                       <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/35 tabular-nums">{draftConfig.replyLength} (~{draftConfig.maxWords}w)</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
@@ -2018,7 +2140,13 @@ export default function AdminPortal({
                             <div className="font-semibold text-white tabular-nums">{formatINR(o.total)}</div>
                             <div className="text-[10.5px] text-[#9CA3AF]">{o.payment_type || 'Prepaid'}</div>
                           </td>
-                          <td className="py-3 px-2 text-[#9CA3AF] max-w-[220px]">{o.notes || o.est_delivery}</td>
+                          <td className="py-3 px-2 text-[#9CA3AF] max-w-[220px]">
+                            {o.status === 'Delivered'
+                              ? 'Order has been delivered.'
+                              : o.status === 'Cancelled'
+                              ? 'Order has been cancelled.'
+                              : (o.notes || o.est_delivery)}
+                          </td>
                           <td className="py-3 px-2">
                             {(() => {
                               const eligible = o.status === 'Processing';

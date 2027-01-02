@@ -136,6 +136,15 @@ def _record_verify_fail(call_id: str, error_code: str, message: str) -> dict[str
     return result
 
 
+def _clean_order_delivery_fields(status: Any, est_delivery: Any = None, notes: Any = None) -> tuple[Any, Any]:
+    st = str(status or "").strip().lower()
+    if st == "delivered":
+        return "Delivered", "Order has been delivered."
+    if st == "cancelled":
+        return "Cancelled", "Order has been cancelled."
+    return est_delivery, notes
+
+
 def get_order_details(order_id: str, phone_last4: str, call_id: str = "") -> dict[str, Any]:
     oid = _normalize_order_id(order_id)
     p4 = _normalize_phone4(phone_last4)
@@ -175,6 +184,7 @@ def get_order_details(order_id: str, phone_last4: str, call_id: str = "") -> dic
         )
 
     clear_call_state(call_id)
+    est_del, notes_out = _clean_order_delivery_fields(order.get("status"), order.get("est_delivery"), order.get("notes"))
     return {
         "verified": True,
         "status_code": 200,
@@ -185,9 +195,9 @@ def get_order_details(order_id: str, phone_last4: str, call_id: str = "") -> dic
             "total": order.get("total"),
             "payment_type": order.get("payment_type"),
             "status": order.get("status"),
-            "est_delivery": order.get("est_delivery"),
+            "est_delivery": est_del,
             "tracking": order.get("tracking"),
-            "notes": order.get("notes"),
+            "notes": notes_out,
             "cancel_eligible": order.get("status") == "Processing",
         },
     }

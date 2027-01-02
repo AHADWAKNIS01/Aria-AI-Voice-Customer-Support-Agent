@@ -16,7 +16,6 @@ import {
   ShieldAlert,
   Package,
   Terminal,
-  RotateCcw,
   Clock,
   Loader2
 } from 'lucide-react';
@@ -264,7 +263,6 @@ export default function VoiceAssistantView({
   const [lastAudioUrl, setLastAudioUrl] = useState(null);
   const [isSavingCall, setIsSavingCall] = useState(false);
   const [micSensitivity, setMicSensitivity] = useState('Normal');
-  const [resettingDemo, setResettingDemo] = useState(false);
 
   const callActive = !['idle', 'ended', 'transferred', 'saved'].includes(callPhase);
 
@@ -313,6 +311,11 @@ export default function VoiceAssistantView({
 
   const playbackRef = useRef(null);
   const ttsSourceRef = useRef(null);
+  const audioQueueRef = useRef([]);
+  const queuePlayingRef = useRef(false);
+  const queueDoneCbRef = useRef(null);
+  const streamDoneRef = useRef(true);
+  const playSeqRef = useRef(0);
   const mixDestRef = useRef(null);
   const mixRecorderRef = useRef(null);
   const mixChunksRef = useRef([]);
@@ -350,13 +353,13 @@ export default function VoiceAssistantView({
     ordersInFlightRef.current = true;
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/orders`, { headers, signal });
+      const res = await fetch(`${API_BASE}/api/orders`, { headers, signal, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length) setOrdersRef.current?.(data);
+        if (Array.isArray(data)) setOrdersRef.current?.(data);
       }
     } catch {
-      // Backend might be starting or request aborted; keep existing UI orders
+      // Request aborted or backend temporarily unavailable
     } finally {
       ordersInFlightRef.current = false;
     }
@@ -365,7 +368,12 @@ export default function VoiceAssistantView({
   useEffect(() => {
     const controller = new AbortController();
     refreshOrders(controller.signal);
-    return () => controller.abort();
+    const onFocus = () => refreshOrders();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', onFocus);
+    };
   }, [refreshOrders]);
 
   useEffect(() => {
@@ -375,6 +383,11 @@ export default function VoiceAssistantView({
   }, [callActive, isOnHold]);
 
   const stopPlayback = useCallback(() => {
+    playSeqRef.current += 1;
+    audioQueueRef.current = [];
+    queuePlayingRef.current = false;
+    queueDoneCbRef.current = null;
+    streamDoneRef.current = true;
     if (ttsSourceRef.current) {
       try {
         ttsSourceRef.current.onended = null;
@@ -480,9 +493,8 @@ export default function VoiceAssistantView({
     else setWaveformMode('aria');
   }, []);
 
-  const playBase64Audio = useCallback(async (base64, onDone) => {
-    stopPlayback();
-    if (!ttsEnabledRef.current || !base64) {
+  const playSingleBase64 = useCallback(async (base64, seq, onDone) => {
+    if (seq !== playSeqRef.current || !ttsEnabledRef.current || !base64) {
       onDone?.();
       return;
     }
@@ -491,7 +503,6 @@ export default function VoiceAssistantView({
       const bytes = new Uint8Array(byteChars.length);
       for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
 
-      // Route Aria TTS through AudioContext so it plays to speakers AND feeds the mixed call recording
       const ctx = audioCtxRef.current;
       const mixDest = mixDestRef.current;
       if (ctx && ctx.state !== 'closed') {
@@ -499,6 +510,7 @@ export default function VoiceAssistantView({
           try { await ctx.resume(); } catch {}
         }
         const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+        if (seq !== playSeqRef.current || !callActiveRef.current) return;
         const source = ctx.createBufferSource();
         source.buffer = decoded;
         source.connect(ctx.destination);
@@ -507,7 +519,7 @@ export default function VoiceAssistantView({
         setStatus('Speaking');
         source.onended = () => {
           if (ttsSourceRef.current === source) ttsSourceRef.current = null;
-          onDone?.();
+          if (seq === playSeqRef.current) onDone?.();
         };
         source.start(0);
         return;
@@ -522,7 +534,7 @@ export default function VoiceAssistantView({
       const finish = () => {
         if (playbackRef.current === audio) playbackRef.current = null;
         URL.revokeObjectURL(url);
-        onDone?.();
+        if (seq === playSeqRef.current) onDone?.();
       };
       audio.onended = finish;
       audio.onerror = () => {
@@ -534,9 +546,43 @@ export default function VoiceAssistantView({
         finish();
       });
     } catch {
-      onDone?.();
+      if (seq === playSeqRef.current) onDone?.();
     }
-  }, [stopPlayback, setStatus]);
+  }, [setStatus]);
+
+  const drainAudioQueue = useCallback((seq) => {
+    if (seq !== playSeqRef.current) return;
+    if (!audioQueueRef.current.length) {
+      queuePlayingRef.current = false;
+      if (streamDoneRef.current) {
+        const cb = queueDoneCbRef.current;
+        queueDoneCbRef.current = null;
+        cb?.();
+      }
+      return;
+    }
+    queuePlayingRef.current = true;
+    const nextB64 = audioQueueRef.current.shift();
+    playSingleBase64(nextB64, seq, () => drainAudioQueue(seq));
+  }, [playSingleBase64]);
+
+  const enqueueAudioChunk = useCallback((base64, seq) => {
+    if (!ttsEnabledRef.current || !base64 || seq !== playSeqRef.current) return;
+    audioQueueRef.current.push(base64);
+    if (!queuePlayingRef.current) drainAudioQueue(seq);
+  }, [drainAudioQueue]);
+
+  const playBase64Audio = useCallback(async (base64, onDone) => {
+    stopPlayback();
+    if (!ttsEnabledRef.current || !base64) {
+      onDone?.();
+      return;
+    }
+    const seq = playSeqRef.current;
+    streamDoneRef.current = true;
+    queueDoneCbRef.current = onDone || null;
+    enqueueAudioChunk(base64, seq);
+  }, [stopPlayback, enqueueAudioChunk]);
 
   const speakViaPreview = useCallback(async (text, onDone) => {
     if (!ttsEnabledRef.current) {
@@ -626,7 +672,7 @@ export default function VoiceAssistantView({
       user_email: user?.email || null,
       guest_session_id: guestSid,
       customer_intent: intentCode,
-      order_id: finalOrder?.order_id || handoff?.order_id || null,
+      order_id: finalOrder?.order_id ? String(finalOrder.order_id).trim().toUpperCase() : null,
       customer_verified: Boolean(finalOrder),
       resolution_status: resolutionStatus,
       tools_used: toolNames,
@@ -676,7 +722,7 @@ export default function VoiceAssistantView({
       customer_name: callerName,
       guest_session_id: guestSid,
       customer_intent: intentCode,
-      order_id: finalOrder?.order_id || handoff?.order_id || null,
+      order_id: finalOrder?.order_id ? String(finalOrder.order_id).trim().toUpperCase() : null,
       customer_verified: Boolean(finalOrder),
       resolution_status: resolutionStatus,
       tools_used: toolNames,
@@ -806,112 +852,189 @@ export default function VoiceAssistantView({
     }
 
     const turnStartMs = performance.now();
+    stopPlayback();
+    const mySeq = playSeqRef.current;
+    streamDoneRef.current = false;
+    let clientFirstAudioMs = null;
     try {
       const authHeaders = await getAuthHeaders();
-      const res = await fetch(`${API_BASE}/api/voice/turn`, {
+      const res = await fetch(`${API_BASE}/api/voice/turn/stream`, {
         method: 'POST',
         headers: authHeaders,
         body: form,
         signal: controller.signal
       });
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
         const errBody = await res.json().catch(() => ({}));
         throw new Error(errBody.detail || `Backend returned ${res.status}`);
       }
-      const data = await res.json();
-      if (data?.latency) {
-        console.info('[VOICE TIMING]', {
-          client_roundtrip_ms: Math.round(performance.now() - turnStartMs),
-          ...data.latency
-        });
-      }
-      if (!callActiveRef.current || controller.signal.aborted) return;
 
-      if (!data.user_text && !data.reply_text) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = '';
+      let userTextSeen = '';
+      let replyData = null;
+      const tLabel = formatTime(callDurationRef.current);
+
+      const handleSseEvent = (evName, payload) => {
+        if (!callActiveRef.current || controller.signal.aborted || mySeq !== playSeqRef.current) return;
+        if (evName === 'error') {
+          throw new Error(payload?.detail || `Stream error (${payload?.stage || 'unknown'})`);
+        }
+        if (evName === 'user') {
+          userTextSeen = String(payload?.user_text || '').trim();
+          if (userTextSeen) {
+            setTranscript((prev) => [...prev, { time: tLabel, speaker: 'Customer', text: userTextSeen }]);
+            if (callPhaseRef.current === 'greeting') {
+              setCallPhase('issue');
+              callPhaseRef.current = 'issue';
+            }
+          }
+          return;
+        }
+        if (evName === 'tool') {
+          const enriched = {
+            name: payload?.tool,
+            input: payload?.input || {},
+            output: payload?.output || {},
+            status: payload?.output?.status_code || 200,
+            timestamp: tLabel
+          };
+          setToolTrace((prev) => [...prev, enriched]);
+          setTranscript((prev) => [
+            ...prev,
+            { time: tLabel, speaker: 'Tool', text: `${enriched.name}(${JSON.stringify(enriched.input)}) → ${enriched.status}` }
+          ]);
+          if (enriched.name === 'get_order_details' && enriched.output?.verified && enriched.output?.order) {
+            setVerifiedOrder(enriched.output.order);
+            setCallPhase('response');
+          }
+          if (enriched.name === 'cancel_order' && enriched.output?.cancelled && enriched.output?.order) {
+            setVerifiedOrder(enriched.output.order);
+            setCallPhase('action_done');
+            refreshOrders();
+          }
+          if (Array.isArray(payload?.order_updates) && payload.order_updates.length) {
+            setOrders((prev) =>
+              prev.map((o) => {
+                const hit = payload.order_updates.find((u) => u.order_id === o.order_id);
+                return hit ? { ...o, ...hit } : o;
+              })
+            );
+          }
+          if (payload?.handoff_card) {
+            setHandoffCard(payload.handoff_card);
+            handoffRef.current = payload.handoff_card;
+          }
+          setCustomerIntent(inferIntent([...toolTraceRef.current, enriched], userTextSeen));
+          return;
+        }
+        if (evName === 'audio_chunk') {
+          if (payload?.audio_base64) {
+            if (clientFirstAudioMs === null) {
+              clientFirstAudioMs = Math.round(performance.now() - turnStartMs);
+            }
+            enqueueAudioChunk(payload.audio_base64, mySeq);
+          }
+          return;
+        }
+        if (evName === 'reply') {
+          replyData = payload;
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (mySeq !== playSeqRef.current || controller.signal.aborted) {
+          try { await reader.cancel(); } catch {}
+          return;
+        }
+        sseBuf += decoder.decode(value, { stream: true });
+        let sep;
+        while ((sep = sseBuf.indexOf('\n\n')) !== -1) {
+          const block = sseBuf.slice(0, sep);
+          sseBuf = sseBuf.slice(sep + 2);
+          let evName = 'message';
+          const dataLines = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) evName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length) {
+            try {
+              handleSseEvent(evName, JSON.parse(dataLines.join('\n')));
+            } catch (parseErr) {
+              if (evName === 'error') throw parseErr;
+            }
+          }
+        }
+      }
+
+      if (!callActiveRef.current || controller.signal.aborted || mySeq !== playSeqRef.current) return;
+      if (!replyData || (!userTextSeen && !replyData.reply_text)) {
+        streamDoneRef.current = true;
         setStatus('Listening');
         resetSilenceClock(false);
         return;
       }
 
-      const tLabel = formatTime(callDurationRef.current);
-      const added = [];
-      if (data.user_text) {
-        added.push({ time: tLabel, speaker: 'Customer', text: data.user_text });
-        if (callPhaseRef.current === 'greeting') {
-          setCallPhase('issue');
-          callPhaseRef.current = 'issue';
-        }
+      if (replyData.latency) {
+        setLastLatency(replyData.latency);
+        console.info('[VOICE TIMING]', {
+          client_first_audio_ms: clientFirstAudioMs,
+          client_roundtrip_ms: Math.round(performance.now() - turnStartMs),
+          ...replyData.latency
+        });
       }
-
-      const incomingTools = Array.isArray(data.tools_used) ? data.tools_used : [];
-      if (incomingTools.length) {
-        const enriched = incomingTools.map((t) => ({ ...t, timestamp: tLabel }));
-        setToolTrace((prev) => [...prev, ...enriched]);
-        enriched.forEach((t) => {
-          added.push({
+      if (replyData.handoff_card) {
+        setHandoffCard(replyData.handoff_card);
+        handoffRef.current = replyData.handoff_card;
+      }
+      if (replyData.reply_text) {
+        setTranscript((prev) => [
+          ...prev,
+          {
             time: tLabel,
-            speaker: 'Tool',
-            text: `${t.name}(${JSON.stringify(t.input || {})}) → ${t.status || 200}`
-          });
-          if (t.name === 'get_order_details' && t.output?.verified && t.output?.order) {
-            setVerifiedOrder(t.output.order);
-            setCallPhase('response');
+            speaker: getVoiceMeta(aiConfigRef.current).firstName,
+            text: replyData.reply_text,
+            latency: replyData.latency || null
           }
-          if (t.name === 'cancel_order' && t.output?.cancelled && t.output?.order) {
-            setVerifiedOrder(t.output.order);
-            setCallPhase('action_done');
-          }
-        });
-        setCustomerIntent(inferIntent([...toolTraceRef.current, ...enriched], data.user_text || ''));
+        ]);
       }
 
-      if (Array.isArray(data.order_updates) && data.order_updates.length) {
-        setOrders((prev) =>
-          prev.map((o) => {
-            const hit = data.order_updates.find((u) => u.order_id === o.order_id);
-            return hit ? { ...o, ...hit } : o;
-          })
-        );
-      }
-
-      if (data.latency) setLastLatency(data.latency);
-
-      if (data.reply_text) {
-        added.push({
-          time: tLabel,
-          speaker: getVoiceMeta(aiConfigRef.current).firstName,
-          text: data.reply_text,
-          latency: data.latency || null
-        });
-      }
-
-      setTranscript((prev) => [...prev, ...added]);
-
-      if (data.handoff_card) {
-        setHandoffCard(data.handoff_card);
-        handoffRef.current = data.handoff_card;
-      }
-
-      playBase64Audio(data.audio_base64, () => {
-        if (!callActiveRef.current) return;
-        if (data.end_call && data.handoff_card) {
-          finalizeCall({ disposition: 'Transferred to Human', handoff: data.handoff_card, finalStatus: data.final_status || 'unresolved' });
-        } else if (data.end_call && data.final_status) {
-          finalizeCall({ disposition: data.final_status, finalStatus: data.final_status });
+      const finishTurn = () => {
+        if (!callActiveRef.current || mySeq !== playSeqRef.current) return;
+        if (replyData.end_call && replyData.handoff_card) {
+          finalizeCall({ disposition: 'Transferred to Human', handoff: replyData.handoff_card, finalStatus: replyData.final_status || 'unresolved' });
+        } else if (replyData.end_call && replyData.final_status) {
+          finalizeCall({ disposition: replyData.final_status, finalStatus: replyData.final_status });
         } else {
           setStatus('Listening');
           resetSilenceClock(true);
         }
-      });
+      };
+
+      queueDoneCbRef.current = finishTurn;
+      streamDoneRef.current = true;
+      if (!queuePlayingRef.current && audioQueueRef.current.length === 0) {
+        if (replyData.audio_base64) {
+          enqueueAudioChunk(replyData.audio_base64, mySeq);
+        } else {
+          queueDoneCbRef.current = null;
+          finishTurn();
+        }
+      }
     } catch (err) {
       if (err?.name === 'AbortError') return;
+      streamDoneRef.current = true;
       setErrorBanner(`Voice turn failed: ${err.message}`);
       setStatus('Listening');
       resetSilenceClock(false);
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [finalizeCall, playBase64Audio, resetSilenceClock, setOrders, setStatus]);
+  }, [enqueueAudioChunk, finalizeCall, resetSilenceClock, setOrders, setStatus, stopPlayback]);
 
   const startUtteranceRecording = useCallback(() => {
     const stream = streamRef.current;
@@ -1137,7 +1260,8 @@ export default function VoiceAssistantView({
     callActiveRef.current = true;
     setStatus('Speaking');
 
-    // Always pull latest saved voice config from server before starting a call
+    // Always pull latest saved voice config and live orders from server before starting a call
+    await refreshOrders();
     try {
       const cfgRes = await fetch(`${API_BASE}/api/settings`, { cache: 'no-store' });
       if (cfgRes.ok) {
@@ -1225,23 +1349,6 @@ export default function VoiceAssistantView({
     } catch (err) {
       setMicStatus('Permission Denied');
       setErrorBanner(`Microphone blocked (${err.message}). Allow microphone permission in Chrome.`);
-    }
-  };
-
-  const handleResetDemoData = async () => {
-    setResettingDemo(true);
-    try {
-      const res = await fetch(`${API_BASE}/api/demo/reset`, { method: 'POST' });
-      if (!res.ok) throw new Error(`Reset failed (${res.status})`);
-      const data = await res.json();
-      if (Array.isArray(data.orders)) setOrders(data.orders);
-      setVerifiedOrder(null);
-      setErrorBanner(null);
-      onNotify?.('Demo orders reset to ORD-101 – ORD-106.');
-    } catch (err) {
-      setErrorBanner(`Reset demo data failed: ${err.message}`);
-    } finally {
-      setResettingDemo(false);
     }
   };
 
@@ -1437,15 +1544,6 @@ export default function VoiceAssistantView({
                 >
                   <Mic className={`w-4 h-4 ${micStatus === 'Permission Denied' ? 'text-rose-400' : 'text-[#5EEAD4]'}`} />
                   <span>{micStatus}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetDemoData}
-                  disabled={resettingDemo}
-                  className="px-4 py-3 rounded-full bg-[#1A1C24] hover:bg-[#232632] border border-white/[0.1] text-[12.5px] font-medium text-[#D1D5DB] flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <RotateCcw className="w-4 h-4 text-[#C084FC]" />
-                  <span>{resettingDemo ? 'Resetting...' : 'Reset demo data'}</span>
                 </button>
               </div>
 
@@ -1661,7 +1759,7 @@ export default function VoiceAssistantView({
                 <span className="text-[10px] text-[#9CA3AF]">Test helper</span>
               </div>
               <div className="pt-2 space-y-1.5 max-h-40 overflow-y-auto text-[11px]">
-                {(orders || []).slice(0, 6).map((o) => (
+                {(orders || []).map((o) => (
                   <div key={o.order_id} className="flex items-center justify-between gap-2 rounded-lg bg-[#101217] border border-white/[0.06] px-2.5 py-1.5">
                     <div className="min-w-0">
                       <span className="font-semibold text-[#F3F4F6] tabular-nums">{o.order_id}</span>
